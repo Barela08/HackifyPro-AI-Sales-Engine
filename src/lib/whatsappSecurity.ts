@@ -4,9 +4,13 @@ export function verifyMetaWebhookSignature(
   rawBody: Buffer | undefined,
   signatureHeader: string | undefined,
   appSecret: string | undefined
-): { valid: boolean; reason?: string } {
+): { valid: boolean; reason?: string; missingConfig?: boolean } {
   if (!appSecret || !appSecret.trim()) {
-    return { valid: false, reason: 'WHATSAPP_APP_SECRET is not configured on the server.' };
+    return {
+      valid: false,
+      missingConfig: true,
+      reason: 'META_APP_SECRET (or WHATSAPP_APP_SECRET) is not configured on the server.',
+    };
   }
   if (!rawBody || !Buffer.isBuffer(rawBody) || rawBody.length === 0) {
     return { valid: false, reason: 'Empty webhook payload.' };
@@ -40,9 +44,13 @@ export function verifyMetaChallenge(
   token: string | undefined,
   challenge: string | undefined,
   expectedVerifyToken: string | undefined
-): { ok: boolean; challenge?: string; reason?: string } {
+): { ok: boolean; challenge?: string; reason?: string; missingConfig?: boolean } {
   if (!expectedVerifyToken || !expectedVerifyToken.trim()) {
-    return { ok: false, reason: 'WHATSAPP_WEBHOOK_VERIFY_TOKEN is not configured.' };
+    return {
+      ok: false,
+      missingConfig: true,
+      reason: 'WHATSAPP_VERIFY_TOKEN (or WHATSAPP_WEBHOOK_VERIFY_TOKEN) is not configured on the server.',
+    };
   }
   if (mode !== 'subscribe' || !token || !challenge) {
     return { ok: false, reason: 'Invalid Meta webhook verification parameters.' };
@@ -84,7 +92,9 @@ const FORBIDDEN_SECRET_PATTERNS: RegExp[] = [
   /TAVILY_API_KEY/i,
   /WHATSAPP_ACCESS_TOKEN/i,
   /WHATSAPP_APP_SECRET/i,
+  /META_APP_SECRET/i,
   /WHATSAPP_WEBHOOK_VERIFY_TOKEN/i,
+  /WHATSAPP_VERIFY_TOKEN/i,
   /OPENAI_API_KEY/i,
   /EAA[A-Za-z0-9]{20,}/, // Meta access token prefix pattern
   /AIza[0-9A-Za-z\-_]{25,}/, // Google API key pattern

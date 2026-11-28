@@ -26,7 +26,9 @@ import {
 } from './whatsappSecurity';
 
 const GRAPH_BASE = 'https://graph.facebook.com/v21.0';
-const STORE_DIR = path.resolve(process.cwd(), '.hackifypro_runtime');
+const STORE_DIR = process.env.VERCEL
+  ? path.join('/tmp', '.hackifypro_runtime')
+  : path.resolve(process.cwd(), '.hackifypro_runtime');
 const STORE_PATH = path.join(STORE_DIR, 'whatsapp_store.json');
 
 interface StoreState {
@@ -599,7 +601,7 @@ export type AIAutonomousGenerator = (args: {
 export function enqueueWebhookMessages(
   payload: unknown,
   aiGenerator: AIAutonomousGenerator
-): { enqueued: number; duplicatesSkipped: number; statusesUpdated: number } {
+): { enqueued: number; duplicatesSkipped: number; statusesUpdated: number; statusesReceived: number } {
   const body = payload as {
     entry?: {
       changes?: {
@@ -620,7 +622,9 @@ export function enqueueWebhookMessages(
           statuses?: {
             id?: string;
             status?: string;
-            errors?: { title?: string; message?: string }[];
+            recipient_id?: string;
+            timestamp?: string;
+            errors?: { code?: number; title?: string; message?: string }[];
           }[];
         };
       }[];
@@ -630,6 +634,7 @@ export function enqueueWebhookMessages(
   let enqueued = 0;
   let duplicatesSkipped = 0;
   let statusesUpdated = 0;
+  let statusesReceived = 0;
 
   for (const entry of body?.entry || []) {
     for (const change of entry?.changes || []) {
@@ -639,6 +644,7 @@ export function enqueueWebhookMessages(
       // 1. Process delivery/read/failed statuses
       for (const st of value.statuses || []) {
         if (!st.id || !st.status) continue;
+        statusesReceived++;
         const mapped: WhatsAppDeliveryStatus =
           st.status === 'sent' || st.status === 'delivered' || st.status === 'read' || st.status === 'failed'
             ? st.status
@@ -737,7 +743,7 @@ export function enqueueWebhookMessages(
   }
 
   saveStore();
-  return { enqueued, duplicatesSkipped, statusesUpdated };
+  return { enqueued, duplicatesSkipped, statusesUpdated, statusesReceived };
 }
 
 async function processQueuedJobWithRetry(

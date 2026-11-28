@@ -35,18 +35,13 @@ import {
   testTavilyConnection,
 } from './src/lib/tavilyServer';
 import type { ContactEligibility, LeadStatus, VerificationState, WebsiteClassification } from './src/lib/types';
-import { verifyMetaChallenge, verifyMetaWebhookSignature } from './src/lib/whatsappSecurity';
 import {
   checkWhatsAppConnectionHealth,
   createAndExecuteOutboundCampaign,
-  enqueueWebhookMessages,
   fetchApprovedTemplates,
-  getWhatsAppAppSecret,
   getWhatsAppConfigStatus,
-  getWhatsAppWebhookVerifyToken,
   getWhatsAppWorkspaceSnapshot,
   prepareBulkCampaignBatch,
-  recordWebhookLog,
   retryDeadLetterJob,
   sendHumanWhatsAppMedia,
   sendHumanWhatsAppReply,
@@ -55,10 +50,16 @@ import {
   setConversationAiMode,
   setEmergencyStop,
   setGlobalAiEnabled,
-  startOrResumeBulkCampaign,
   syncApprovedKnowledgeToServer,
+  startOrResumeBulkCampaign,
   type AIAutonomousGenerator,
 } from './src/lib/whatsappCloud';
+import {
+  handleWhatsAppWebhookGet,
+  handleWhatsAppWebhookMethodNotAllowed,
+  handleWhatsAppWebhookPost,
+  MAX_WEBHOOK_BODY_BYTES,
+} from './src/lib/whatsappWebhookHandler';
 import {
   expandCoverageJob,
   getCoverageJob,
@@ -511,14 +512,20 @@ async function startServer() {
     })
   );
 
-  app.use(
-    express.json({
-      limit: '2mb',
-      verify: (req, _res, buf) => {
-        (req as Request & { rawBody?: Buffer }).rawBody = buf;
-      },
-    })
-  );
+  const jsonBodyParser = express.json({
+    limit: '2mb',
+    verify: (req, _res, buf) => {
+      (req as Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  });
+
+  app.use((req, res, next) => {
+    if (req.path === '/api/webhooks/whatsapp' && req.method === 'POST') {
+      next();
+      return;
+    }
+    jsonBodyParser(req, res, next);
+  });
 
   const generalApiLimiter = rateLimit({
     windowMs: 60 * 1000,
@@ -1812,56 +1819,35 @@ async function startServer() {
 
   // Official Meta WhatsApp Cloud API Webhook Challenge Verification (GET)
   app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
-    const mode = typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : undefined;
-    const token = typeof req.query['hub.verify_token'] === 'string' ? req.query['hub.verify_token'] : undefined;
-    const challenge = typeof req.query['hub.challenge'] === 'string' ? req.query['hub.challenge'] : undefined;
-
-    const verifyToken = getWhatsAppWebhookVerifyToken();
-    const check = verifyMetaChallenge(mode, token, challenge, verifyToken);
-    recordWebhookLog({
-      method: 'GET',
-      signatureValid: check.ok,
-      eventSummary: check.ok ? 'Webhook verification challenge succeeded' : `Verification failed: ${check.reason}`,
-      statusCode: check.ok ? 200 : 403,
-      error: check.ok ? undefined : check.reason,
+    const result = handleWhatsAppWebhookGet({
+      mode: typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : undefined,
+      token: typeof req.query['hub.verify_token'] === 'string' ? req.query['hub.verify_token'] : undefined,
+      challenge: typeof req.query['hub.challenge'] === 'string' ? req.query['hub.challenge'] : undefined,
     });
-
-    if (!check.ok || !check.challenge) {
-      res.status(403).json({ error: check.reason || 'Webhook verification failed.' });
-      return;
-    }
-    res.type('text/plain').status(200).send(check.challenge);
+    res.set(result.headers).status(result.status).send(result.body);
   });
 
   // Official Meta WhatsApp Cloud API Incoming Message & Delivery Status Webhook (POST)
-  app.post('/api/webhooks/whatsapp', (req: Request, res: Response) => {
-    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
-    const sig = req.header('x-hub-signature-256');
-    const appSecret = getWhatsAppAppSecret();
-    const sigCheck = verifyMetaWebhookSignature(rawBody, sig, appSecret);
-
-    if (!sigCheck.valid) {
-      const statusCode = !appSecret ? 503 : 401;
-      recordWebhookLog({
-        method: 'POST',
-        signatureValid: false,
-        eventSummary: 'Rejected unverified webhook signature',
-        statusCode,
-        error: sigCheck.reason,
+  app.post(
+    '/api/webhooks/whatsapp',
+    express.raw({ type: '*/*', limit: MAX_WEBHOOK_BODY_BYTES }),
+    (req: Request, res: Response) => {
+      const rawBody = Buffer.isBuffer(req.body)
+        ? req.body
+        : (req as Request & { rawBody?: Buffer }).rawBody;
+      const result = handleWhatsAppWebhookPost({
+        rawBody,
+        signatureHeader: req.header('x-hub-signature-256'),
+        aiGenerator: autonomousAiGenerator,
+        onSecurityError: (reason) => recordServerError('WhatsApp Webhook Security', reason),
       });
-      recordServerError('WhatsApp Webhook Security', sigCheck.reason || 'Signature verification failed');
-      res.status(statusCode).json({ error: sigCheck.reason });
-      return;
+      res.set(result.headers).status(result.status).send(result.body);
     }
+  );
 
-    const summary = enqueueWebhookMessages(req.body, autonomousAiGenerator);
-    recordWebhookLog({
-      method: 'POST',
-      signatureValid: true,
-      eventSummary: `Enqueued ${summary.enqueued}, skipped duplicates ${summary.duplicatesSkipped}, status updates ${summary.statusesUpdated}`,
-      statusCode: 200,
-    });
-    res.status(200).json({ received: true, ...summary });
+  app.all('/api/webhooks/whatsapp', (_req: Request, res: Response) => {
+    const result = handleWhatsAppWebhookMethodNotAllowed();
+    res.set(result.headers).status(result.status).send(result.body);
   });
 
   // Authenticated WhatsApp Cloud API Endpoints
