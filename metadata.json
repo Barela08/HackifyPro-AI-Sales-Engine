@@ -1,0 +1,6 @@
+{
+  "name": "HackifyPro AI Sales Engine",
+  "description": "AI-powered B2B sales intelligence, business discovery, website auditing, and CRM platform by HackifyPro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,714 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated HackifyPro platform user with RBAC role and account status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["Master Admin", "Admin", "Sales Manager", "Sales Agent", "Analyst"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "pending"] },
+        "preferredLanguage": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "RoleRecord": {
+      "title": "RoleRecord",
+      "description": "Explicit RBAC role definition and capabilities ledger.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roleName": { "type": "string", "enum": ["Master Admin", "Admin", "Sales Manager", "Sales Agent", "Analyst"] },
+        "description": { "type": "string", "maxLength": 400 },
+        "permissions": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "roleName", "description", "permissions", "createdAt", "updatedAt"]
+    },
+    "BusinessRecord": {
+      "title": "BusinessRecord",
+      "description": "Discovered or manually entered business profile with verified source attribution.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "district": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "area": { "type": "string", "maxLength": 140 },
+        "pinCode": { "type": "string", "maxLength": 12 },
+        "address": { "type": "string", "maxLength": 350 },
+        "website": { "type": "string", "maxLength": 300 },
+        "websiteStatus": {
+          "type": "string",
+          "enum": [
+            "NO WEBSITE FOUND",
+            "WEBSITE VERIFIED",
+            "WEBSITE UNAVAILABLE",
+            "WEBSITE OUTDATED",
+            "WEBSITE NEEDS IMPROVEMENT",
+            "WEBSITE STATUS UNCERTAIN",
+            "MANUAL VERIFICATION REQUIRED"
+          ]
+        },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "socialLinks": { "type": "string", "maxLength": 500 },
+        "openingHours": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "placeId": { "type": "string", "maxLength": 200 },
+        "rating": { "type": "number" },
+        "userRatingCount": { "type": "number" },
+        "sourceType": { "type": "string", "enum": ["OpenStreetMap", "Tavily Research", "Google Places", "Serper Search", "CSV Import", "Manual Entry"] },
+        "sourceAttribution": { "type": "string", "maxLength": 300 },
+        "conflictingSignals": { "type": "string", "maxLength": 600 },
+        "sourceUrl": { "type": "string", "maxLength": 400 },
+        "verificationStatus": { "type": "string", "enum": ["Verified present", "Unverified public listing", "Manual entry"] },
+        "researchStatus": { "type": "string", "enum": ["Pending", "Researched", "Audit Complete", "Failed"] },
+        "dedupKey": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "category", "city", "state", "sourceType", "verificationStatus", "researchStatus", "dedupKey", "createdAt", "updatedAt"]
+    },
+    "BusinessSource": {
+      "title": "BusinessSource",
+      "description": "Search query execution log and source attribution record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provider": { "type": "string", "maxLength": 80 },
+        "querySummary": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 80 },
+        "resultCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "provider", "querySummary", "resultCount", "createdAt", "updatedAt"]
+    },
+    "BusinessResearchProfile": {
+      "title": "BusinessResearchProfile",
+      "description": "Structured research profile with verifiable evidence and digital feature statuses.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessName": { "type": "string", "maxLength": 180 },
+        "servicesOffered": { "type": "string", "maxLength": 800 },
+        "websiteStatus": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "websiteClassification": {
+          "type": "string",
+          "enum": [
+            "NO WEBSITE FOUND",
+            "WEBSITE VERIFIED",
+            "WEBSITE UNAVAILABLE",
+            "WEBSITE OUTDATED",
+            "WEBSITE NEEDS IMPROVEMENT",
+            "WEBSITE STATUS UNCERTAIN",
+            "MANUAL VERIFICATION REQUIRED"
+          ]
+        },
+        "mobileResponsive": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "httpsStatus": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "bookingOption": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "enquiryOption": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "seoSignals": { "type": "string", "maxLength": 600 },
+        "evidenceSummary": { "type": "string", "maxLength": 2000 },
+        "sourcesChecked": { "type": "string", "maxLength": 1000 },
+        "confidence": { "type": "string", "enum": ["High", "Medium", "Low"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessId", "businessName", "websiteStatus", "confidence", "createdAt", "updatedAt"]
+    },
+    "LeadResearchReport": {
+      "title": "LeadResearchReport",
+      "description": "10-question structured AI Business Researcher report separating verified facts, AI analysis, and assumptions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "websiteClassification": {
+          "type": "string",
+          "enum": [
+            "NO WEBSITE FOUND",
+            "WEBSITE VERIFIED",
+            "WEBSITE UNAVAILABLE",
+            "WEBSITE OUTDATED",
+            "WEBSITE NEEDS IMPROVEMENT",
+            "WEBSITE STATUS UNCERTAIN",
+            "MANUAL VERIFICATION REQUIRED"
+          ]
+        },
+        "confidenceScore": { "type": "number" },
+        "whatBusinessDoes": { "type": "string", "maxLength": 1000 },
+        "customersServed": { "type": "string", "maxLength": 800 },
+        "servicesOffered": { "type": "string", "maxLength": 1000 },
+        "hasOfficialWebsite": { "type": "string", "maxLength": 500 },
+        "websiteEvidence": { "type": "string", "maxLength": 1500 },
+        "visibleDigitalProblems": { "type": "string", "maxLength": 1500 },
+        "hackifyProOpportunity": { "type": "string", "maxLength": 1200 },
+        "recommendedService": { "type": "string", "maxLength": 300 },
+        "relevantFirstConversation": { "type": "string", "maxLength": 1200 },
+        "needsHumanVerification": { "type": "string", "maxLength": 1200 },
+        "verifiedFacts": { "type": "string", "maxLength": 2000 },
+        "aiAnalysis": { "type": "string", "maxLength": 2000 },
+        "assumptions": { "type": "string", "maxLength": 1500 },
+        "sourceUrls": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessId", "businessName", "websiteClassification", "confidenceScore", "verifiedFacts", "aiAnalysis", "assumptions", "createdAt", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "CRM Lead record with explainable score, contact eligibility, pipeline stage, and deal value.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedTo": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "placeId": { "type": "string", "maxLength": 200 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "state": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "area": { "type": "string", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "website": { "type": "string", "maxLength": 300 },
+        "socialLinks": { "type": "string", "maxLength": 500 },
+        "source": { "type": "string", "maxLength": 120 },
+        "sourceAttribution": { "type": "string", "maxLength": 300 },
+        "conflictingSignals": { "type": "string", "maxLength": 600 },
+        "sourceUrls": { "type": "string", "maxLength": 1000 },
+        "researchDate": { "type": "string", "maxLength": 60 },
+        "websiteStatus": {
+          "type": "string",
+          "enum": [
+            "NO WEBSITE FOUND",
+            "WEBSITE VERIFIED",
+            "WEBSITE UNAVAILABLE",
+            "WEBSITE OUTDATED",
+            "WEBSITE NEEDS IMPROVEMENT",
+            "WEBSITE STATUS UNCERTAIN",
+            "MANUAL VERIFICATION REQUIRED"
+          ]
+        },
+        "researchEvidence": { "type": "string", "maxLength": 1500 },
+        "opportunityScore": { "type": "number" },
+        "confidenceScore": { "type": "number" },
+        "leadCategory": { "type": "string", "enum": ["Hot", "Warm", "Cold", "Needs Verification", "Not Suitable"] },
+        "manualScoreReason": { "type": "string", "maxLength": 600 },
+        "aiSummary": { "type": "string", "maxLength": 1500 },
+        "interestedService": { "type": "string", "maxLength": 180 },
+        "permissionStatus": { "type": "string", "enum": ["Permission pending", "Opted in", "Public business contact", "Opted out", "Do not contact"] },
+        "contactEligibility": { "type": "string", "enum": ["CONSENT VERIFIED", "CUSTOMER INITIATED", "CONTACT PERMISSION UNKNOWN", "DO NOT CONTACT", "OPTED OUT"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "New Lead", "Researching", "Qualified", "Message Prepared", "Contacted",
+            "Responded", "Interested", "Demo Requested", "Proposal Sent",
+            "Negotiation", "Won", "Lost", "Do Not Contact",
+            "New", "Contact permission pending", "Conversation started", "Demo requested",
+            "Proposal requested", "Proposal sent", "Not interested", "Opted out"
+          ]
+        },
+        "dealValueInr": { "type": "number" },
+        "nextFollowUp": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "handoffNotes": { "type": "string", "maxLength": 1500 },
+        "preferredLanguage": { "type": "string", "maxLength": 40 },
+        "lastContactDate": { "type": "string", "maxLength": 60 },
+        "lostReason": { "type": "string", "maxLength": 400 },
+        "nextAction": { "type": "string", "maxLength": 400 },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "assignedTo", "businessName", "category", "city", "state", "opportunityScore", "permissionStatus", "status", "dealValueInr", "archived", "createdAt", "updatedAt"]
+    },
+    "LeadScore": {
+      "title": "LeadScore",
+      "description": "Explainable opportunity scoring breakdown for a lead.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "totalScore": { "type": "number" },
+        "confidence": { "type": "string", "enum": ["High", "Medium", "Low"] },
+        "complexity": { "type": "string", "enum": ["Low", "Medium", "High"] },
+        "recommendedService": { "type": "string", "maxLength": 180 },
+        "explanation": { "type": "string", "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "leadId", "totalScore", "confidence", "complexity", "recommendedService", "explanation", "createdAt", "updatedAt"]
+    },
+    "LeadActivity": {
+      "title": "LeadActivity",
+      "description": "Timestamped CRM activity log entry for a lead.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "activityType": { "type": "string", "enum": ["Note", "Status Change", "Audit", "Draft Generated", "WhatsApp Manual Sent", "Follow-up", "Consent Update", "Manual Score Override"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "leadId", "activityType", "summary", "createdAt", "updatedAt"]
+    },
+    "WebsiteAudit": {
+      "title": "WebsiteAudit",
+      "description": "Factual SSRF-protected website audit report.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "businessName": { "type": "string", "maxLength": 180 },
+        "websiteClassification": { "type": "string", "maxLength": 60 },
+        "httpStatus": { "type": "number" },
+        "httpsEnabled": { "type": "boolean" },
+        "loadTimeMs": { "type": "number" },
+        "pageTitle": { "type": "string", "maxLength": 300 },
+        "metaDescription": { "type": "string", "maxLength": 500 },
+        "mobileViewport": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "contactSignals": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "bookingSignals": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "enquirySignals": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "seoSignals": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "accessibilitySignals": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "productPresentationSignals": { "type": "string", "enum": ["Verified present", "Verified absent", "Not detected", "Unable to verify"] },
+        "brokenLinksCount": { "type": "number" },
+        "sourcesChecked": { "type": "string", "maxLength": 800 },
+        "reportSummary": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "url", "httpStatus", "httpsEnabled", "loadTimeMs", "mobileViewport", "reportSummary", "createdAt", "updatedAt"]
+    },
+    "CompetitorResearch": {
+      "title": "CompetitorResearch",
+      "description": "Factual comparison of digital presence among local competitors.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetBusiness": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "competitorNames": { "type": "string", "maxLength": 600 },
+        "findings": { "type": "string", "maxLength": 2500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "targetBusiness", "city", "category", "findings", "createdAt", "updatedAt"]
+    },
+    "CustomerRecord": {
+      "title": "CustomerRecord",
+      "description": "Converted or active HackifyPro customer account with consent preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 100 },
+        "consentStatus": { "type": "string", "enum": ["Opted in", "Pending", "Opted out"] },
+        "preferredLanguage": { "type": "string", "maxLength": 40 },
+        "totalContractValueInr": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "consentStatus", "totalContractValueInr", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Tracked customer conversation log with sales stage and manually recorded messages.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "channel": { "type": "string", "enum": ["WhatsApp Manual", "AI Chat Workspace", "Phone Call", "Email"] },
+        "language": { "type": "string", "maxLength": 40 },
+        "stage": { "type": "string", "maxLength": 80 },
+        "lastCustomerMessage": { "type": "string", "maxLength": 2000 },
+        "lastSuggestedReply": { "type": "string", "maxLength": 2000 },
+        "detectedIntent": { "type": "string", "maxLength": 160 },
+        "markedAsSent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "channel", "language", "stage", "markedAsSent", "createdAt", "updatedAt"]
+    },
+    "MessageDraft": {
+      "title": "MessageDraft",
+      "description": "Saved AI-generated personalized sales or WhatsApp reply draft.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "tone": { "type": "string", "maxLength": 40 },
+        "language": { "type": "string", "maxLength": 40 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["Draft", "Copied", "Manually Marked Sent"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "tone", "language", "content", "status", "createdAt", "updatedAt"]
+    },
+    "GeneratedMessage": {
+      "title": "GeneratedMessage",
+      "description": "Individually researched WhatsApp draft inside Message Preparation Queue.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "city": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "websiteStatus": { "type": "string", "maxLength": 60 },
+        "contactEligibility": { "type": "string", "enum": ["CONSENT VERIFIED", "CUSTOMER INITIATED", "CONTACT PERMISSION UNKNOWN", "DO NOT CONTACT", "OPTED OUT"] },
+        "language": { "type": "string", "maxLength": 40 },
+        "stage": { "type": "string", "maxLength": 80 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "reviewStatus": { "type": "string", "enum": ["Pending Review", "Approved", "Rejected", "Copied", "Manually Marked Contacted"] },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "leadId", "businessName", "contactEligibility", "language", "stage", "message", "reviewStatus", "createdAt", "updatedAt"]
+    },
+    "MessagePreparationJob": {
+      "title": "MessagePreparationJob",
+      "description": "One-click bulk WhatsApp draft preparation job progress tracker.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "totalSelected": { "type": "number" },
+        "completedCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "language": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Queued", "Running", "Completed", "Cancelled", "Failed"] },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "totalSelected", "completedCount", "failedCount", "language", "status", "createdAt", "updatedAt"]
+    },
+    "FollowUpTask": {
+      "title": "FollowUpTask",
+      "description": "Scheduled follow-up reminder respecting customer consent and opt-outs.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "dueDate": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "priority": { "type": "string", "enum": ["High", "Medium", "Low"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "draftMessage": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["Due", "Completed", "Cancelled (Opt-Out)"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "dueDate", "priority", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "SuppressionRecord": {
+      "title": "SuppressionRecord",
+      "description": "Workspace-wide opt-out and do-not-contact suppression ledger blocking future imports or outreach.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "normalizedPhone": { "type": "string", "maxLength": 20 },
+        "normalizedDomain": { "type": "string", "maxLength": 200 },
+        "dedupKey": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "eligibility": { "type": "string", "enum": ["DO NOT CONTACT", "OPTED OUT"] },
+        "recordedByEmail": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "dedupKey", "reason", "eligibility", "recordedByEmail", "createdAt", "updatedAt"]
+    },
+    "SearchHistoryRecord": {
+      "title": "SearchHistoryRecord",
+      "description": "Saved searches and executed discovery search history.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "queryLabel": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "country": { "type": "string", "maxLength": 80 },
+        "locations": { "type": "string", "maxLength": 300 },
+        "categories": { "type": "string", "maxLength": 300 },
+        "opportunityMode": { "type": "string", "maxLength": 60 },
+        "providersUsed": { "type": "string", "maxLength": 120 },
+        "resultCount": { "type": "number" },
+        "savedAsPreset": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "queryLabel", "country", "locations", "categories", "opportunityMode", "providersUsed", "resultCount", "savedAsPreset", "createdAt", "updatedAt"]
+    },
+    "SearchJobRecord": {
+      "title": "SearchJobRecord",
+      "description": "Search job execution state record with cancellation and pagination.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "queryLabel": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "status": { "type": "string", "enum": ["Queued", "Running", "Completed", "Cancelled", "Failed"] },
+        "page": { "type": "number" },
+        "resultCount": { "type": "number" },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "queryLabel", "status", "page", "resultCount", "createdAt", "updatedAt"]
+    },
+    "Quotation": {
+      "title": "Quotation",
+      "description": "Approved HackifyPro service quotation tied to catalogue pricing.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "amountInr": { "type": "number" },
+        "deliveryEstimate": { "type": "string", "maxLength": 120 },
+        "scopeSummary": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["Draft", "Sent", "Approved", "Rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "serviceName", "amountInr", "status", "createdAt", "updatedAt"]
+    },
+    "ServiceCatalogueItem": {
+      "title": "ServiceCatalogueItem",
+      "description": "HackifyPro approved service offering and pricing reference.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sharedWithTeam": { "type": "boolean" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "features": { "type": "string", "maxLength": 1000 },
+        "startingPriceInr": { "type": "number" },
+        "pricingModel": { "type": "string", "maxLength": 80 },
+        "deliveryEstimate": { "type": "string", "maxLength": 120 },
+        "supportPeriod": { "type": "string", "maxLength": 120 },
+        "available": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sharedWithTeam", "name", "description", "startingPriceInr", "pricingModel", "available", "createdAt", "updatedAt"]
+    },
+    "KnowledgeDocument": {
+      "title": "KnowledgeDocument",
+      "description": "Approved HackifyPro knowledge base document used as AI truth source.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sharedWithTeam": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "category": { "type": "string", "enum": ["Service Catalogue", "Pricing", "FAQ", "Company Profile", "Policy", "Portfolio"] },
+        "fileType": { "type": "string", "maxLength": 30 },
+        "version": { "type": "number" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 15000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sharedWithTeam", "title", "category", "fileType", "version", "content", "createdAt", "updatedAt"]
+    },
+    "AIConfiguration": {
+      "title": "AIConfiguration",
+      "description": "Non-secret AI provider settings managed by Admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provider": { "type": "string", "enum": ["Gemini", "OpenAI-Compatible"] },
+        "model": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "temperature": { "type": "number" },
+        "maxTokens": { "type": "number" },
+        "timeoutMs": { "type": "number" },
+        "dailyLimitCalls": { "type": "number" },
+        "fallbackProvider": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "provider", "model", "temperature", "maxTokens", "timeoutMs", "dailyLimitCalls", "createdAt", "updatedAt"]
+    },
+    "IntegrationSettings": {
+      "title": "IntegrationSettings",
+      "description": "Non-secret limits and scoring/consent rules for Tavily, AI, and Website Verification.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tavilyDailyLimit": { "type": "number" },
+        "tavilyMonthlyLimit": { "type": "number" },
+        "searchConcurrencyLimit": { "type": "number" },
+        "researchDailyLimit": { "type": "number" },
+        "aiDailyLimit": { "type": "number" },
+        "requireExplicitConsentForOutreach": { "type": "boolean" },
+        "scoringWeightNoWebsite": { "type": "number" },
+        "scoringWeightOutdatedWebsite": { "type": "number" },
+        "scoringWeightMissingEnquiry": { "type": "number" },
+        "scoringWeightMissingBooking": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "tavilyDailyLimit", "tavilyMonthlyLimit", "searchConcurrencyLimit", "researchDailyLimit", "aiDailyLimit", "requireExplicitConsentForOutreach", "createdAt", "updatedAt"]
+    },
+    "AIUsageRecord": {
+      "title": "AIUsageRecord",
+      "description": "Real recorded AI request cost and usage metric.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provider": { "type": "string", "maxLength": 80 },
+        "model": { "type": "string", "maxLength": 120 },
+        "feature": { "type": "string", "maxLength": 80 },
+        "estimatedCostUsd": { "type": "number" },
+        "status": { "type": "string", "enum": ["success", "error"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "provider", "model", "feature", "estimatedCostUsd", "status", "createdAt", "updatedAt"]
+    },
+    "UsageMetricRecord": {
+      "title": "UsageMetricRecord",
+      "description": "Usage counter entry for Tavily, Website Verification, Discovery, and AI calls.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "service": { "type": "string", "enum": ["Tavily Search", "Tavily Extract", "Tavily Crawl", "Website Verification", "AI Research", "AI Sales Brain", "Business Discovery"] },
+        "creditsUsed": { "type": "number" },
+        "status": { "type": "string", "enum": ["success", "error", "rate_limited"] },
+        "details": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "service", "creditsUsed", "status", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Real system or sales event notification.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "eventType", "title", "message", "severity", "read", "createdAt", "updatedAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Workspace retention, privacy, and compliance configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "dataRetentionDays": { "type": "number" },
+        "requireExplicitConsentForFollowUps": { "type": "boolean" },
+        "defaultLanguage": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "companyName", "dataRetentionDays", "requireExplicitConsentForFollowUps", "defaultLanguage", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and operational audit log entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetCollection": { "type": "string", "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "actorEmail", "action", "targetCollection", "details", "severity", "createdAt", "updatedAt"]
+    },
+    "BackgroundJob": {
+      "title": "BackgroundJob",
+      "description": "Research, audit, or message preparation queue job state record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "jobType": { "type": "string", "enum": ["Business Discovery", "Website Audit", "CSV Import", "Tavily Research", "Message Preparation"] },
+        "targetLabel": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["Queued", "Running", "Completed", "Cancelled", "Failed"] },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "jobType", "targetLabel", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Authenticated user profiles and RBAC roles." },
+    "/roles/{roleId}": { "schema": { "$ref": "#/entities/RoleRecord" }, "description": "Workspace role definitions." },
+    "/businesses/{businessId}": { "schema": { "$ref": "#/entities/BusinessRecord" }, "description": "Discovered business profiles." },
+    "/businessSources/{sourceId}": { "schema": { "$ref": "#/entities/BusinessSource" }, "description": "Search queries and source attribution." },
+    "/businessResearch/{researchId}": { "schema": { "$ref": "#/entities/BusinessResearchProfile" }, "description": "Structured business research profiles." },
+    "/leadResearch/{reportId}": { "schema": { "$ref": "#/entities/LeadResearchReport" }, "description": "10-question structured AI Business Researcher reports." },
+    "/leads/{leadId}": { "schema": { "$ref": "#/entities/Lead" }, "description": "CRM leads and sales pipeline." },
+    "/leadScores/{scoreId}": { "schema": { "$ref": "#/entities/LeadScore" }, "description": "Explainable lead scoring breakdowns." },
+    "/leadActivities/{activityId}": { "schema": { "$ref": "#/entities/LeadActivity" }, "description": "Activity history per lead." },
+    "/crmActivities/{activityId}": { "schema": { "$ref": "#/entities/LeadActivity" }, "description": "CRM interaction timeline entries." },
+    "/websiteAudits/{auditId}": { "schema": { "$ref": "#/entities/WebsiteAudit" }, "description": "Website audit reports." },
+    "/competitorResearch/{researchId}": { "schema": { "$ref": "#/entities/CompetitorResearch" }, "description": "Competitor research comparisons." },
+    "/customers/{customerId}": { "schema": { "$ref": "#/entities/CustomerRecord" }, "description": "Customer records and consent status." },
+    "/conversations/{conversationId}": { "schema": { "$ref": "#/entities/Conversation" }, "description": "Manually logged customer conversations." },
+    "/messageDrafts/{draftId}": { "schema": { "$ref": "#/entities/MessageDraft" }, "description": "AI-generated message drafts." },
+    "/generatedMessages/{msgId}": { "schema": { "$ref": "#/entities/GeneratedMessage" }, "description": "Bulk prepared personalized WhatsApp drafts." },
+    "/messagePreparationJobs/{jobId}": { "schema": { "$ref": "#/entities/MessagePreparationJob" }, "description": "Bulk message preparation jobs." },
+    "/followUpTasks/{taskId}": { "schema": { "$ref": "#/entities/FollowUpTask" }, "description": "Follow-up task planner." },
+    "/followUps/{taskId}": { "schema": { "$ref": "#/entities/FollowUpTask" }, "description": "Follow-up schedule entries." },
+    "/suppressionList/{suppressionId}": { "schema": { "$ref": "#/entities/SuppressionRecord" }, "description": "Global opt-out and do-not-contact suppression list." },
+    "/searchHistory/{historyId}": { "schema": { "$ref": "#/entities/SearchHistoryRecord" }, "description": "Saved searches and search history." },
+    "/searchJobs/{jobId}": { "schema": { "$ref": "#/entities/SearchJobRecord" }, "description": "Discovery search jobs." },
+    "/quotations/{quotationId}": { "schema": { "$ref": "#/entities/Quotation" }, "description": "Quotations linked to approved services." },
+    "/serviceCatalogue/{serviceId}": { "schema": { "$ref": "#/entities/ServiceCatalogueItem" }, "description": "HackifyPro service catalogue." },
+    "/knowledgeDocuments/{docId}": { "schema": { "$ref": "#/entities/KnowledgeDocument" }, "description": "Knowledge base documents." },
+    "/aiConfigurations/{configId}": { "schema": { "$ref": "#/entities/AIConfiguration" }, "description": "Non-secret AI provider configuration." },
+    "/integrations/{integrationId}": { "schema": { "$ref": "#/entities/IntegrationSettings" }, "description": "Non-secret integration limits and scoring weights." },
+    "/aiUsage/{usageId}": { "schema": { "$ref": "#/entities/AIUsageRecord" }, "description": "AI invocation usage tracking." },
+    "/usageMetrics/{metricId}": { "schema": { "$ref": "#/entities/UsageMetricRecord" }, "description": "Tavily, verification, discovery, and AI usage metrics." },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Real system and sales notifications." },
+    "/systemSettings/{settingId}": { "schema": { "$ref": "#/entities/SystemSettings" }, "description": "Workspace privacy and compliance settings." },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable operational audit logs." },
+    "/backgroundJobs/{jobId}": { "schema": { "$ref": "#/entities/BackgroundJob" }, "description": "Background queue jobs." }
+  }
+}
