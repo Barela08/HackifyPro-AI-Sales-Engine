@@ -2,25 +2,42 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import express from 'express';
-import { GET, POST, PUT, DELETE } from '../../api/webhooks/whatsapp';
+import { GET, POST, PUT, DELETE } from '../../api/webhooks/whatsapp.js';
 import {
+  getWebhookMonitoringState,
   handleWhatsAppWebhookGet,
   handleWhatsAppWebhookMethodNotAllowed,
   handleWhatsAppWebhookPost,
   MAX_WEBHOOK_BODY_BYTES,
-} from './whatsappWebhookHandler';
+  resetWebhookMonitoringState,
+  type WebhookPersistenceAdapter,
+} from './whatsappWebhookHandler.js';
 import {
   getWhatsAppWorkspaceSnapshot,
   setEmergencyStop,
-  updateDeliveryStatusFromWebhook,
   type AIAutonomousGenerator,
-} from './whatsappCloud';
+} from './whatsappCloud.js';
 
 function signPayload(rawBody: string | Buffer, secret: string): string {
   const buf = typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody;
   return 'sha256=' + crypto.createHmac('sha256', secret).update(buf).digest('hex');
 }
+
+const noopAi: AIAutonomousGenerator = async () => ({
+  reply: 'Hello!',
+  intent: 'Enquiry',
+  confidence: 0.9,
+  needsHumanHandoff: false,
+  optOutTriggered: false,
+  salesStage: 'Engaged',
+  aiSummary: 'Test',
+  extractedFields: {},
+});
 
 function withWhatsAppEnv<T>(
   overrides: {
@@ -56,22 +73,25 @@ function withWhatsAppEnv<T>(
     });
 }
 
-test('GET /api/webhooks/whatsapp (Vercel handler) verifies Meta challenge with WHATSAPP_VERIFY_TOKEN', async () => {
+test('1. Valid Meta GET verification returns exact hub.challenge as plain text with correlation ID', async () => {
   await withWhatsAppEnv({ WHATSAPP_VERIFY_TOKEN: 'verify_secret_token_2026' }, async () => {
     const req = new Request(
       'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=verify_secret_token_2026&hub.challenge=987654321',
-      { method: 'GET' }
+      { method: 'GET', headers: { 'x-request-id': 'req_get_valid_01' } }
     );
     const res = await GET(req);
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type') || '', /^text\/plain/);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.headers.get('x-request-id'), 'req_get_valid_01');
     assert.equal(await res.text(), '987654321');
   });
 });
 
-test('GET /api/webhooks/whatsapp rejects invalid tokens, wrong hub.mode, missing challenge, and missing server env', async () => {
+test('2 & 3. GET verification rejects invalid token with 403 and missing/malformed params with 400', async () => {
   await withWhatsAppEnv({ WHATSAPP_VERIFY_TOKEN: 'verify_secret_token_2026' }, async () => {
+    // Invalid verification token -> 403
     const badToken = await GET(
       new Request(
         'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong_token&hub.challenge=111'
@@ -79,34 +99,31 @@ test('GET /api/webhooks/whatsapp rejects invalid tokens, wrong hub.mode, missing
     );
     assert.equal(badToken.status, 403);
 
-    const badMode = await GET(
-      new Request(
-        'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=unsubscribe&hub.verify_token=verify_secret_token_2026&hub.challenge=111'
-      )
+    // Missing all verification parameters -> 400
+    const missingAll = await GET(
+      new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp')
     );
-    assert.equal(badMode.status, 403);
+    assert.equal(missingAll.status, 400);
 
+    // Missing hub.challenge -> 400
     const missingChallenge = await GET(
       new Request(
         'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=verify_secret_token_2026'
       )
     );
-    assert.equal(missingChallenge.status, 403);
-  });
+    assert.equal(missingChallenge.status, 400);
 
-  await withWhatsAppEnv({}, async () => {
-    const unconfigured = await GET(
+    // Invalid hub.mode -> 400
+    const badMode = await GET(
       new Request(
-        'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=anything&hub.challenge=111'
+        'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=unsubscribe&hub.verify_token=verify_secret_token_2026&hub.challenge=111'
       )
     );
-    assert.equal(unconfigured.status, 503);
-    const body = (await unconfigured.json()) as { error?: string };
-    assert.match(body.error || '', /WHATSAPP_VERIFY_TOKEN/);
+    assert.equal(badMode.status, 400);
   });
 });
 
-test('POST /api/webhooks/whatsapp validates X-Hub-Signature-256 on raw request body with META_APP_SECRET', async () => {
+test('4, 5 & 6. POST validates X-Hub-Signature-256 against exact raw body and rejects malformed payloads', async () => {
   const secret = 'meta_app_secret_test_999';
   const rawBody = '{\n  "object":  "whatsapp_business_account",\n  "entry": []\n}';
 
@@ -134,7 +151,7 @@ test('POST /api/webhooks/whatsapp validates X-Hub-Signature-256 on raw request b
     );
     assert.equal(badSig.status, 401);
 
-    // Tampered body with signature of original rawBody -> 401
+    // Tampered body with original signature -> 401
     const origSig = signPayload(rawBody, secret);
     const tampered = await POST(
       new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
@@ -160,11 +177,12 @@ test('POST /api/webhooks/whatsapp validates X-Hub-Signature-256 on raw request b
       })
     );
     assert.equal(valid.status, 200);
-    const validJson = (await valid.json()) as { received: boolean; enqueued: number };
+    const validJson = (await valid.json()) as { received: boolean; enqueued: number; requestId: string };
     assert.equal(validJson.received, true);
     assert.equal(validJson.enqueued, 0);
+    assert.ok(validJson.requestId);
 
-    // Signed malformed JSON -> 400 (proves signature verified BEFORE JSON.parse)
+    // Signed malformed JSON -> 400 (signature checked before JSON.parse)
     const malformedRaw = '{"broken_json": ';
     const malformedRes = await POST(
       new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
@@ -177,34 +195,50 @@ test('POST /api/webhooks/whatsapp validates X-Hub-Signature-256 on raw request b
       })
     );
     assert.equal(malformedRes.status, 400);
-  });
 
-  // Unconfigured META_APP_SECRET -> 503
-  await withWhatsAppEnv({}, async () => {
-    const res = await POST(
+    // Invalid payload structure (entry is not an array) -> 400
+    const invalidStructureRaw = JSON.stringify({ object: 'whatsapp_business_account', entry: 'not-an-array' });
+    const invalidStructureRes = await POST(
       new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'x-hub-signature-256': signPayload(rawBody, secret),
+          'x-hub-signature-256': signPayload(invalidStructureRaw, secret),
         },
-        body: rawBody,
+        body: invalidStructureRaw,
       })
     );
-    assert.equal(res.status, 503);
+    assert.equal(invalidStructureRes.status, 400);
+
+    // Invalid payload structure (changes is not an array) -> 400
+    const invalidChangesRaw = JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [{ id: '1', changes: 'bad' }],
+    });
+    const invalidChangesRes = await POST(
+      new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': signPayload(invalidChangesRaw, secret),
+        },
+        body: invalidChangesRaw,
+      })
+    );
+    assert.equal(invalidChangesRes.status, 400);
   });
 });
 
-test('POST /api/webhooks/whatsapp processes incoming messages idempotently and handles message status updates', async () => {
+test('7, 8, 9, 10 & 11. Incoming text, unsupported message types, delivered/read statuses, and duplicate idempotency', async () => {
   const secret = 'meta_app_secret_events_123';
-  const wamid = `wamid.webhook_test_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const statusWamid = `wamid.status_test_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const textWamid = `wamid.text_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const stickerWamid = `wamid.sticker_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const failedWamid = `wamid.failed_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-  // Pause automated outbound AI calls during unit test so no external Meta API request fires
   setEmergencyStop(true);
   try {
     await withWhatsAppEnv({ META_APP_SECRET: secret }, async () => {
-      // 1. Incoming WhatsApp message event (with Unicode text and extra whitespace)
+      // 7. Incoming text message
       const incomingRaw = JSON.stringify(
         {
           object: 'whatsapp_business_account',
@@ -220,7 +254,7 @@ test('POST /api/webhooks/whatsapp processes incoming messages idempotently and h
                     messages: [
                       {
                         from: '919822001122',
-                        id: wamid,
+                        id: textWamid,
                         timestamp: String(Math.floor(Date.now() / 1000)),
                         type: 'text',
                         text: { body: 'नमस्ते, हमें बिज़नेस वेबसाइट चाहिए' },
@@ -256,7 +290,7 @@ test('POST /api/webhooks/whatsapp processes incoming messages idempotently and h
       assert.equal(firstJson.enqueued, 1);
       assert.equal(firstJson.duplicatesSkipped, 0);
 
-      // Duplicate delivery of the exact same wamid is skipped
+      // 11. Duplicate webhook event -> idempotently skipped
       const dupRes = await POST(
         new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
           method: 'POST',
@@ -272,8 +306,49 @@ test('POST /api/webhooks/whatsapp processes incoming messages idempotently and h
       assert.equal(dupJson.enqueued, 0);
       assert.equal(dupJson.duplicatesSkipped, 1);
 
-      // 2. Message status update event (delivered + failed with error details)
-      const statusRaw = JSON.stringify({
+      // 8. Incoming unsupported message type (sticker) handled safely
+      const unsupportedRaw = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            id: 'waba_test_1',
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messaging_product: 'whatsapp',
+                  messages: [
+                    {
+                      from: '919822001122',
+                      id: stickerWamid,
+                      timestamp: String(Math.floor(Date.now() / 1000)),
+                      type: 'sticker',
+                      sticker: { id: 'stk_001', mime_type: 'image/webp' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+      const unsupportedRes = await POST(
+        new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-hub-signature-256': signPayload(unsupportedRaw, secret),
+          },
+          body: unsupportedRaw,
+        })
+      );
+      assert.equal(unsupportedRes.status, 200);
+      const unsupportedJson = (await unsupportedRes.json()) as { received: boolean; enqueued: number };
+      assert.equal(unsupportedJson.received, true);
+      assert.equal(unsupportedJson.enqueued, 1);
+
+      // 9. Delivery & failed status update
+      const deliveredRaw = JSON.stringify({
         object: 'whatsapp_business_account',
         entry: [
           {
@@ -285,13 +360,13 @@ test('POST /api/webhooks/whatsapp processes incoming messages idempotently and h
                   messaging_product: 'whatsapp',
                   statuses: [
                     {
-                      id: wamid,
+                      id: textWamid,
                       status: 'delivered',
                       timestamp: String(Math.floor(Date.now() / 1000)),
                       recipient_id: '919822001122',
                     },
                     {
-                      id: statusWamid,
+                      id: failedWamid,
                       status: 'failed',
                       timestamp: String(Math.floor(Date.now() / 1000)),
                       recipient_id: '919822001122',
@@ -304,37 +379,74 @@ test('POST /api/webhooks/whatsapp processes incoming messages idempotently and h
           },
         ],
       });
-
-      const statusRes = await POST(
+      const deliveredRes = await POST(
         new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
-            'x-hub-signature-256': signPayload(statusRaw, secret),
+            'x-hub-signature-256': signPayload(deliveredRaw, secret),
           },
-          body: statusRaw,
+          body: deliveredRaw,
         })
       );
-      assert.equal(statusRes.status, 200);
-      const statusJson = (await statusRes.json()) as {
-        received: boolean;
+      assert.equal(deliveredRes.status, 200);
+      const deliveredJson = (await deliveredRes.json()) as {
         statusesReceived: number;
         statusesUpdated: number;
       };
-      assert.equal(statusJson.received, true);
-      assert.equal(statusJson.statusesReceived, 2);
-      assert.equal(statusJson.statusesUpdated, 1);
+      assert.equal(deliveredJson.statusesReceived, 2);
+      assert.equal(deliveredJson.statusesUpdated, 1);
 
-      const snap = getWhatsAppWorkspaceSnapshot();
-      const conv = snap.conversations.find((c) => c.phone === '919822001122');
-      assert.ok(conv);
-      const storedMsg = conv.messages.find((m) => m.wamid === wamid);
-      assert.equal(storedMsg?.status, 'delivered');
+      let snap = getWhatsAppWorkspaceSnapshot();
+      let conv = snap.conversations.find((c) => c.phone === '919822001122');
+      assert.equal(conv?.messages.find((m) => m.wamid === textWamid)?.status, 'delivered');
+      assert.equal(conv?.messages.find((m) => m.wamid === stickerWamid)?.body, '[sticker message received]');
 
-      // Direct status update helper sanity check
-      assert.equal(updateDeliveryStatusFromWebhook(wamid, 'read'), true);
+      // 10. Read status update
+      const readRaw = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            id: 'waba_test_1',
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messaging_product: 'whatsapp',
+                  statuses: [
+                    {
+                      id: textWamid,
+                      status: 'read',
+                      timestamp: String(Math.floor(Date.now() / 1000)),
+                      recipient_id: '919822001122',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+      const readRes = await POST(
+        new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-hub-signature-256': signPayload(readRaw, secret),
+          },
+          body: readRaw,
+        })
+      );
+      assert.equal(readRes.status, 200);
+      const readJson = (await readRes.json()) as { statusesReceived: number; statusesUpdated: number };
+      assert.equal(readJson.statusesReceived, 1);
+      assert.equal(readJson.statusesUpdated, 1);
 
-      // 3. Non-WhatsApp object type is acknowledged & ignored safely
+      snap = getWhatsAppWorkspaceSnapshot();
+      conv = snap.conversations.find((c) => c.phone === '919822001122');
+      assert.equal(conv?.messages.find((m) => m.wamid === textWamid)?.status, 'read');
+
+      // Non-WhatsApp object type acknowledged and ignored safely
       const nonWaRaw = JSON.stringify({ object: 'page', entry: [] });
       const nonWaRes = await POST(
         new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
@@ -355,7 +467,141 @@ test('POST /api/webhooks/whatsapp processes incoming messages idempotently and h
   }
 });
 
-test('Unsupported HTTP methods on /api/webhooks/whatsapp return 405 Method Not Allowed', async () => {
+test('12. Firebase / persistence unavailable returns 503 (never fake 200) and triggers repeated-failure monitoring', async () => {
+  const secret = 'meta_secret_firebase_down';
+  const rawBody = Buffer.from(JSON.stringify({ object: 'whatsapp_business_account', entry: [] }), 'utf8');
+  const sig = signPayload(rawBody, secret);
+
+  const failingAdapter: WebhookPersistenceAdapter = {
+    persistWebhookEvent: async () => {
+      throw new Error('Firebase Firestore unavailable: DEADLINE_EXCEEDED');
+    },
+  };
+
+  resetWebhookMonitoringState();
+  await withWhatsAppEnv({ META_APP_SECRET: secret }, async () => {
+    for (let i = 1; i <= 5; i++) {
+      const res = await handleWhatsAppWebhookPost({
+        rawBody,
+        signatureHeader: sig,
+        aiGenerator: noopAi,
+        persistenceAdapter: failingAdapter,
+        requestId: `req_fb_down_${i}`,
+      });
+      assert.equal(res.status, 503);
+      assert.equal(res.requestId, `req_fb_down_${i}`);
+      const parsed = JSON.parse(res.body) as { error?: string; requestId?: string };
+      assert.match(parsed.error || '', /unavailable/i);
+      assert.equal(parsed.requestId, `req_fb_down_${i}`);
+    }
+
+    const mon = getWebhookMonitoringState();
+    assert.equal(mon.consecutiveFailures, 5);
+    assert.equal(mon.alertActive, true);
+  });
+  resetWebhookMonitoringState();
+});
+
+test('13. Missing server environment variables return 503 on GET and POST', async () => {
+  await withWhatsAppEnv({}, async () => {
+    const getRes = await GET(
+      new Request(
+        'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=tok&hub.challenge=123'
+      )
+    );
+    assert.equal(getRes.status, 503);
+    const getJson = (await getRes.json()) as { error?: string };
+    assert.match(getJson.error || '', /WHATSAPP_VERIFY_TOKEN/);
+
+    const raw = JSON.stringify({ object: 'whatsapp_business_account', entry: [] });
+    const postRes = await POST(
+      new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': signPayload(raw, 'any_secret'),
+        },
+        body: raw,
+      })
+    );
+    assert.equal(postRes.status, 503);
+    const postJson = (await postRes.json()) as { error?: string };
+    assert.match(postJson.error || '', /META_APP_SECRET/);
+  });
+});
+
+test('14. Compiled Vercel Serverless Function executes cleanly in pure Node.js ESM (no ERR_MODULE_NOT_FOUND)', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hackifypro-vercel-esm-'));
+  try {
+    const tscBin = path.resolve(process.cwd(), 'node_modules/.bin/tsc');
+    execFileSync(
+      tscBin,
+      [
+        '--ignoreConfig',
+        '--outDir',
+        tmpDir,
+        '--module',
+        'ESNext',
+        '--moduleResolution',
+        'bundler',
+        '--target',
+        'ES2022',
+        '--skipLibCheck',
+        '--esModuleInterop',
+        'api/webhooks/whatsapp.ts',
+      ],
+      { cwd: process.cwd(), stdio: 'pipe' }
+    );
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ type: 'module' }));
+    fs.symlinkSync(
+      path.resolve(process.cwd(), 'node_modules'),
+      path.join(tmpDir, 'node_modules'),
+      'dir'
+    );
+
+    const compiledPath = path.join(tmpDir, 'api/webhooks/whatsapp.js');
+    const output = execFileSync(
+      process.execPath,
+      [
+        '-e',
+        `
+        import(${JSON.stringify(compiledPath)}).then(async (mod) => {
+          const r1 = await mod.GET(new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=esm_tok&hub.challenge=esm_ok_77'));
+          const t1 = await r1.text();
+          const r2 = await mod.GET(new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=bad&hub.challenge=esm_ok_77'));
+          const r3 = await mod.POST(new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp', { method: 'POST', body: '{}' }));
+          console.log(JSON.stringify({ s1: r1.status, t1, s2: r2.status, s3: r3.status }));
+        }).catch((err) => { console.error(err); process.exit(1); });
+        `,
+      ],
+      {
+        env: {
+          ...process.env,
+          VERCEL: '1',
+          WHATSAPP_VERIFY_TOKEN: 'esm_tok',
+          META_APP_SECRET: 'esm_secret',
+        },
+        encoding: 'utf8',
+      }
+    );
+
+    const lines = output.trim().split('\n');
+    const result = JSON.parse(lines[lines.length - 1]) as {
+      s1: number;
+      t1: string;
+      s2: number;
+      s3: number;
+    };
+    assert.equal(result.s1, 200);
+    assert.equal(result.t1, 'esm_ok_77');
+    assert.equal(result.s2, 403);
+    assert.equal(result.s3, 401);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('15. Unsupported HTTP methods return 405 and Express TCP route handles GET/POST/PUT end-to-end', async () => {
   const putRes = await PUT();
   assert.equal(putRes.status, 405);
   assert.equal(putRes.headers.get('allow'), 'GET, POST');
@@ -363,21 +609,9 @@ test('Unsupported HTTP methods on /api/webhooks/whatsapp return 405 Method Not A
   const delRes = await DELETE();
   assert.equal(delRes.status, 405);
   assert.equal(delRes.headers.get('allow'), 'GET, POST');
-});
 
-test('Express HTTP /api/webhooks/whatsapp route verifies GET challenge and POST raw-body signature over real TCP', async () => {
   const secret = 'express_meta_secret_777';
   const verifyToken = 'express_verify_token_777';
-  const noopAi: AIAutonomousGenerator = async () => ({
-    reply: 'Hello!',
-    intent: 'Enquiry',
-    confidence: 0.9,
-    needsHumanHandoff: false,
-    optOutTriggered: false,
-    salesStage: 'Engaged',
-    aiSummary: 'Test',
-    extractedFields: {},
-  });
 
   const app = express();
   app.get('/api/webhooks/whatsapp', (req, res) => {
@@ -385,23 +619,25 @@ test('Express HTTP /api/webhooks/whatsapp route verifies GET challenge and POST 
       mode: typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : undefined,
       token: typeof req.query['hub.verify_token'] === 'string' ? req.query['hub.verify_token'] : undefined,
       challenge: typeof req.query['hub.challenge'] === 'string' ? req.query['hub.challenge'] : undefined,
+      requestId: req.header('x-request-id'),
     });
     res.set(result.headers).status(result.status).send(result.body);
   });
   app.post(
     '/api/webhooks/whatsapp',
     express.raw({ type: '*/*', limit: MAX_WEBHOOK_BODY_BYTES }),
-    (req, res) => {
-      const result = handleWhatsAppWebhookPost({
+    async (req, res) => {
+      const result = await handleWhatsAppWebhookPost({
         rawBody: Buffer.isBuffer(req.body) ? req.body : undefined,
         signatureHeader: req.header('x-hub-signature-256'),
         aiGenerator: noopAi,
+        requestId: req.header('x-request-id'),
       });
       res.set(result.headers).status(result.status).send(result.body);
     }
   );
-  app.all('/api/webhooks/whatsapp', (_req, res) => {
-    const result = handleWhatsAppWebhookMethodNotAllowed();
+  app.all('/api/webhooks/whatsapp', (req, res) => {
+    const result = handleWhatsAppWebhookMethodNotAllowed(req.header('x-request-id'));
     res.set(result.headers).status(result.status).send(result.body);
   });
 
@@ -414,20 +650,17 @@ test('Express HTTP /api/webhooks/whatsapp route verifies GET challenge and POST 
   setEmergencyStop(true);
   try {
     await withWhatsAppEnv({ WHATSAPP_VERIFY_TOKEN: verifyToken, META_APP_SECRET: secret }, async () => {
-      // GET valid challenge
       const okGet = await fetch(
         `${baseUrl}?hub.mode=subscribe&hub.verify_token=${verifyToken}&hub.challenge=challenge_tcp_ok`
       );
       assert.equal(okGet.status, 200);
       assert.equal(await okGet.text(), 'challenge_tcp_ok');
 
-      // GET wrong token
       const badGet = await fetch(
         `${baseUrl}?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=challenge_tcp_ok`
       );
       assert.equal(badGet.status, 403);
 
-      // POST invalid signature with malformed JSON still returns 401 (not 400)
       const badPost = await fetch(baseUrl, {
         method: 'POST',
         headers: {
@@ -438,7 +671,6 @@ test('Express HTTP /api/webhooks/whatsapp route verifies GET challenge and POST 
       });
       assert.equal(badPost.status, 401);
 
-      // POST valid raw body signature
       const tcpWamid = `wamid.tcp_${Date.now()}`;
       const rawJson = `{\n  "object": "whatsapp_business_account",\n  "entry": [{"changes":[{"value":{"messages":[{"id":"${tcpWamid}","from":"919800001234","type":"text","text":{"body":"Need app quote"}}]}}]}]\n}`;
       const okPost = await fetch(baseUrl, {
@@ -454,9 +686,8 @@ test('Express HTTP /api/webhooks/whatsapp route verifies GET challenge and POST 
       assert.equal(okJson.received, true);
       assert.equal(okJson.enqueued, 1);
 
-      // PUT -> 405
-      const putRes = await fetch(baseUrl, { method: 'PUT' });
-      assert.equal(putRes.status, 405);
+      const putTcp = await fetch(baseUrl, { method: 'PUT' });
+      assert.equal(putTcp.status, 405);
     });
   } finally {
     setEmergencyStop(false);

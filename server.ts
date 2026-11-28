@@ -55,10 +55,12 @@ import {
   type AIAutonomousGenerator,
 } from './src/lib/whatsappCloud';
 import {
+  getWebhookMonitoringState,
   handleWhatsAppWebhookGet,
   handleWhatsAppWebhookMethodNotAllowed,
   handleWhatsAppWebhookPost,
   MAX_WEBHOOK_BODY_BYTES,
+  resolveRequestId,
 } from './src/lib/whatsappWebhookHandler';
 import {
   expandCoverageJob,
@@ -582,6 +584,7 @@ async function startServer() {
       },
       tavily,
       whatsapp: waConfig,
+      webhookMonitoring: getWebhookMonitoringState(),
     });
   });
 
@@ -1823,6 +1826,7 @@ async function startServer() {
       mode: typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : undefined,
       token: typeof req.query['hub.verify_token'] === 'string' ? req.query['hub.verify_token'] : undefined,
       challenge: typeof req.query['hub.challenge'] === 'string' ? req.query['hub.challenge'] : undefined,
+      requestId: req.header('x-request-id'),
     });
     res.set(result.headers).status(result.status).send(result.body);
   });
@@ -1831,22 +1835,33 @@ async function startServer() {
   app.post(
     '/api/webhooks/whatsapp',
     express.raw({ type: '*/*', limit: MAX_WEBHOOK_BODY_BYTES }),
-    (req: Request, res: Response) => {
-      const rawBody = Buffer.isBuffer(req.body)
-        ? req.body
-        : (req as Request & { rawBody?: Buffer }).rawBody;
-      const result = handleWhatsAppWebhookPost({
-        rawBody,
-        signatureHeader: req.header('x-hub-signature-256'),
-        aiGenerator: autonomousAiGenerator,
-        onSecurityError: (reason) => recordServerError('WhatsApp Webhook Security', reason),
-      });
-      res.set(result.headers).status(result.status).send(result.body);
+    async (req: Request, res: Response) => {
+      const requestId = resolveRequestId(req.header('x-request-id'));
+      try {
+        const rawBody = Buffer.isBuffer(req.body)
+          ? req.body
+          : (req as Request & { rawBody?: Buffer }).rawBody;
+        const result = await handleWhatsAppWebhookPost({
+          rawBody,
+          signatureHeader: req.header('x-hub-signature-256'),
+          aiGenerator: autonomousAiGenerator,
+          requestId,
+          onSecurityError: (reason) => recordServerError('WhatsApp Webhook Security', reason),
+        });
+        res.set(result.headers).status(result.status).send(result.body);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Unexpected webhook processing error.';
+        recordServerError('WhatsApp Webhook Runtime', msg);
+        res
+          .set({ 'X-Request-Id': requestId, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+          .status(500)
+          .json({ error: 'Internal server error processing webhook.', requestId });
+      }
     }
   );
 
-  app.all('/api/webhooks/whatsapp', (_req: Request, res: Response) => {
-    const result = handleWhatsAppWebhookMethodNotAllowed();
+  app.all('/api/webhooks/whatsapp', (req: Request, res: Response) => {
+    const result = handleWhatsAppWebhookMethodNotAllowed(req.header('x-request-id'));
     res.set(result.headers).status(result.status).send(result.body);
   });
 
@@ -2077,6 +2092,31 @@ async function startServer() {
     }
   });
 
+
+  // Safe JSON error handler for /api/* routes (prevents leaking stack traces or Express HTML)
+  app.use('/api', (err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const requestId = resolveRequestId(req.header('x-request-id'));
+    const bodyErr = err as { type?: string; status?: number; message?: string };
+    if (bodyErr?.type === 'entity.too.large' || bodyErr?.status === 413) {
+      res.set('X-Request-Id', requestId).status(413).json({
+        error: 'Request payload exceeds maximum allowed size.',
+        requestId,
+      });
+      return;
+    }
+    if (bodyErr?.type === 'entity.parse.failed' || bodyErr?.status === 400) {
+      res.set('X-Request-Id', requestId).status(400).json({
+        error: 'Malformed JSON request body.',
+        requestId,
+      });
+      return;
+    }
+    recordServerError('API Runtime', bodyErr?.message || 'Unhandled API error');
+    res.set('X-Request-Id', requestId).status(500).json({
+      error: 'Internal server error.',
+      requestId,
+    });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

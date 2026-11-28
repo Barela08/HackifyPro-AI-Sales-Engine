@@ -1,13 +1,13 @@
-import { GoogleGenAI, Type } from '@google/genai';
-import type { LeadStatus } from '../../src/lib/types';
-import type { AIAutonomousGenerator } from '../../src/lib/whatsappCloud';
+import type { LeadStatus } from '../../src/lib/types.js';
+import type { AIAutonomousGenerator } from '../../src/lib/whatsappCloud.js';
 import {
   handleWhatsAppWebhookGet,
   handleWhatsAppWebhookMethodNotAllowed,
   handleWhatsAppWebhookPost,
   MAX_WEBHOOK_BODY_BYTES,
+  resolveRequestId,
   type WebhookHttpResponse,
-} from '../../src/lib/whatsappWebhookHandler';
+} from '../../src/lib/whatsappWebhookHandler.js';
 
 const ALLOWED_STAGES = new Set<LeadStatus>([
   'New',
@@ -26,6 +26,8 @@ const ALLOWED_STAGES = new Set<LeadStatus>([
 async function callServerlessAI(systemInstruction: string, userPrompt: string): Promise<string> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (geminiKey) {
+    // Lazy dynamic import so GET verification & non-AI requests never load heavy SDKs at cold start
+    const { GoogleGenAI, Type } = await import('@google/genai');
     const ai = new GoogleGenAI({
       apiKey: geminiKey,
       httpOptions: {
@@ -141,6 +143,33 @@ function toWebResponse(result: WebhookHttpResponse): Response {
   });
 }
 
+function internalErrorResponse(requestId: string, method: string, err: unknown): Response {
+  console.error(
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      component: 'whatsapp_webhook',
+      level: 'error',
+      requestId,
+      method,
+      statusCode: 500,
+      event: 'unhandled_webhook_exception',
+      message: err instanceof Error ? err.message.slice(0, 200) : 'Unexpected server error',
+    })
+  );
+  return new Response(
+    JSON.stringify({ error: 'Internal server error processing webhook.', requestId }),
+    {
+      status: 500,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+        'X-Request-Id': requestId,
+      },
+    }
+  );
+}
+
 async function readRawBodyWithLimit(request: Request, maxBytes: number): Promise<{ buf?: Buffer; tooLarge?: boolean }> {
   const contentLengthHeader = request.headers.get('content-length');
   if (contentLengthHeader) {
@@ -159,43 +188,60 @@ async function readRawBodyWithLimit(request: Request, maxBytes: number): Promise
 }
 
 export async function GET(request: Request): Promise<Response> {
-  const url = new URL(request.url);
-  const result = handleWhatsAppWebhookGet({
-    mode: url.searchParams.get('hub.mode') ?? undefined,
-    token: url.searchParams.get('hub.verify_token') ?? undefined,
-    challenge: url.searchParams.get('hub.challenge') ?? undefined,
-  });
-  return toWebResponse(result);
+  const requestId = resolveRequestId(request.headers.get('x-request-id'));
+  try {
+    const url = new URL(request.url);
+    const result = handleWhatsAppWebhookGet({
+      mode: url.searchParams.get('hub.mode') ?? undefined,
+      token: url.searchParams.get('hub.verify_token') ?? undefined,
+      challenge: url.searchParams.get('hub.challenge') ?? undefined,
+      requestId,
+    });
+    return toWebResponse(result);
+  } catch (err) {
+    return internalErrorResponse(requestId, 'GET', err);
+  }
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const { buf, tooLarge } = await readRawBodyWithLimit(request, MAX_WEBHOOK_BODY_BYTES);
-  if (tooLarge) {
-    return toWebResponse(
-      handleWhatsAppWebhookPost({
-        bodyTooLarge: true,
-        signatureHeader: request.headers.get('x-hub-signature-256') ?? undefined,
-        aiGenerator: serverlessAiGenerator,
-      })
-    );
+  const requestId = resolveRequestId(request.headers.get('x-request-id'));
+  try {
+    const { buf, tooLarge } = await readRawBodyWithLimit(request, MAX_WEBHOOK_BODY_BYTES);
+    if (tooLarge) {
+      return toWebResponse(
+        await handleWhatsAppWebhookPost({
+          bodyTooLarge: true,
+          signatureHeader: request.headers.get('x-hub-signature-256') ?? undefined,
+          aiGenerator: serverlessAiGenerator,
+          requestId,
+        })
+      );
+    }
+
+    const result = await handleWhatsAppWebhookPost({
+      rawBody: buf,
+      signatureHeader: request.headers.get('x-hub-signature-256') ?? undefined,
+      aiGenerator: serverlessAiGenerator,
+      requestId,
+    });
+    return toWebResponse(result);
+  } catch (err) {
+    return internalErrorResponse(requestId, 'POST', err);
   }
-
-  const result = handleWhatsAppWebhookPost({
-    rawBody: buf,
-    signatureHeader: request.headers.get('x-hub-signature-256') ?? undefined,
-    aiGenerator: serverlessAiGenerator,
-  });
-  return toWebResponse(result);
 }
 
-export async function PUT(): Promise<Response> {
-  return toWebResponse(handleWhatsAppWebhookMethodNotAllowed());
+export async function PUT(request?: Request): Promise<Response> {
+  return toWebResponse(handleWhatsAppWebhookMethodNotAllowed(request?.headers.get('x-request-id')));
 }
 
-export async function PATCH(): Promise<Response> {
-  return toWebResponse(handleWhatsAppWebhookMethodNotAllowed());
+export async function PATCH(request?: Request): Promise<Response> {
+  return toWebResponse(handleWhatsAppWebhookMethodNotAllowed(request?.headers.get('x-request-id')));
 }
 
-export async function DELETE(): Promise<Response> {
-  return toWebResponse(handleWhatsAppWebhookMethodNotAllowed());
+export async function DELETE(request?: Request): Promise<Response> {
+  return toWebResponse(handleWhatsAppWebhookMethodNotAllowed(request?.headers.get('x-request-id')));
+}
+
+export async function OPTIONS(request?: Request): Promise<Response> {
+  return toWebResponse(handleWhatsAppWebhookMethodNotAllowed(request?.headers.get('x-request-id')));
 }

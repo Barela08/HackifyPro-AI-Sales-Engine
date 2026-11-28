@@ -1,5 +1,5 @@
-import { buildDedupKey, normalizeDomain, normalizeIndianPhone } from './dedup';
-import type { ContactEligibility, PermissionStatus, SuppressionRecord } from './types';
+import { buildDedupKey, normalizeDomain, normalizeIndianPhone } from './dedup.js';
+import type { ContactEligibility, PermissionStatus, SuppressionRecord } from './types.js';
 
 export function mapPermissionToEligibility(
   permissionStatus?: PermissionStatus,

@@ -15,15 +15,15 @@ import type {
   WhatsAppQueueJob,
   WhatsAppWebhookLog,
   WhatsAppWorkspaceSnapshot,
-} from './types';
-import { isPromotionalContactAllowed } from './consent';
-import { buildAutonomousWhatsAppSystemInstruction, detectInboundLanguage } from './salesBrain';
+} from './types.js';
+import { isPromotionalContactAllowed } from './consent.js';
+import { buildAutonomousWhatsAppSystemInstruction, detectInboundLanguage } from './salesBrain.js';
 import {
   detectInboundSafetyTriggers,
   detectPromptInjection,
   validateOutgoingAiReply,
   wrapUntrustedCustomerMessage,
-} from './whatsappSecurity';
+} from './whatsappSecurity.js';
 
 const GRAPH_BASE = 'https://graph.facebook.com/v21.0';
 const STORE_DIR = process.env.VERCEL
@@ -107,15 +107,32 @@ function loadStore(): StoreState {
   }
 }
 
-let store: StoreState = loadStore();
+let storeInstance: StoreState | null = null;
+
+function getStore(): StoreState {
+  if (!storeInstance) {
+    storeInstance = loadStore();
+  }
+  return storeInstance;
+}
+
+const store: StoreState = new Proxy({} as StoreState, {
+  get(_target, prop) {
+    return Reflect.get(getStore(), prop);
+  },
+  set(_target, prop, value) {
+    return Reflect.set(getStore(), prop, value);
+  },
+});
 
 function saveStore() {
   try {
+    const current = getStore();
     if (!fs.existsSync(STORE_DIR)) {
       fs.mkdirSync(STORE_DIR, { recursive: true });
     }
     const tmpPath = `${STORE_PATH}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+    fs.writeFileSync(tmpPath, JSON.stringify(current, null, 2), 'utf8');
     fs.renameSync(tmpPath, STORE_PATH);
   } catch (err) {
     console.error('Failed to persist WhatsApp store:', err);

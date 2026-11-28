@@ -44,21 +44,50 @@ export function verifyMetaChallenge(
   token: string | undefined,
   challenge: string | undefined,
   expectedVerifyToken: string | undefined
-): { ok: boolean; challenge?: string; reason?: string; missingConfig?: boolean } {
+): {
+  ok: boolean;
+  challenge?: string;
+  reason?: string;
+  missingConfig?: boolean;
+  errorCode?: 'MISSING_CONFIG' | 'BAD_REQUEST' | 'INVALID_TOKEN';
+} {
   if (!expectedVerifyToken || !expectedVerifyToken.trim()) {
     return {
       ok: false,
       missingConfig: true,
+      errorCode: 'MISSING_CONFIG',
       reason: 'WHATSAPP_VERIFY_TOKEN (or WHATSAPP_WEBHOOK_VERIFY_TOKEN) is not configured on the server.',
     };
   }
-  if (mode !== 'subscribe' || !token || !challenge) {
-    return { ok: false, reason: 'Invalid Meta webhook verification parameters.' };
+  if (!mode || !token || !challenge) {
+    return {
+      ok: false,
+      errorCode: 'BAD_REQUEST',
+      reason: 'Missing required Meta verification parameters (hub.mode, hub.verify_token, hub.challenge).',
+    };
+  }
+  if (mode !== 'subscribe') {
+    return {
+      ok: false,
+      errorCode: 'BAD_REQUEST',
+      reason: 'Invalid hub.mode parameter. Expected "subscribe".',
+    };
+  }
+  if (challenge.length > 256) {
+    return {
+      ok: false,
+      errorCode: 'BAD_REQUEST',
+      reason: 'Invalid hub.challenge parameter.',
+    };
   }
   const a = Buffer.from(token);
   const b = Buffer.from(expectedVerifyToken.trim());
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return { ok: false, reason: 'Webhook verify token mismatch.' };
+    return {
+      ok: false,
+      errorCode: 'INVALID_TOKEN',
+      reason: 'Webhook verify token mismatch.',
+    };
   }
   return { ok: true, challenge };
 }

@@ -1,4 +1,4 @@
-import type { BusinessRecord } from './types';
+import type { BusinessRecord } from './types.js';
 
 export function normalizeBusinessName(name: string): string {
   return name
