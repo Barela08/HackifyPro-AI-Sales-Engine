@@ -139,27 +139,67 @@ function saveStore() {
   }
 }
 
+/**
+ * Primary server-only Meta webhook verification token.
+ * Reads `WHATSAPP_VERIFY_TOKEN` first; falls back to legacy `WHATSAPP_WEBHOOK_VERIFY_TOKEN`
+ * only when `WHATSAPP_VERIFY_TOKEN` is unset or empty.
+ */
 export function getWhatsAppWebhookVerifyToken(): string {
   return (
-    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim() ||
     process.env.WHATSAPP_VERIFY_TOKEN?.trim() ||
+    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim() ||
     ''
   );
 }
 
+/**
+ * Primary server-only Meta App Secret for X-Hub-Signature-256 verification.
+ * Reads `META_APP_SECRET` first; falls back to legacy `WHATSAPP_APP_SECRET`
+ * only when `META_APP_SECRET` is unset or empty.
+ */
 export function getWhatsAppAppSecret(): string {
   return (
-    process.env.WHATSAPP_APP_SECRET?.trim() ||
     process.env.META_APP_SECRET?.trim() ||
+    process.env.WHATSAPP_APP_SECRET?.trim() ||
     ''
   );
+}
+
+export interface WhatsAppVerifyTokenDiagnostic {
+  configured: boolean;
+  activeSource: 'WHATSAPP_VERIFY_TOKEN' | 'WHATSAPP_WEBHOOK_VERIFY_TOKEN' | 'NONE';
+  primaryConfigured: boolean;
+  legacyFallbackConfigured: boolean;
+  bothConfigured: boolean;
+}
+
+/**
+ * Safe non-secret diagnostic indicating whether a webhook verify token is configured
+ * and which env var name is active, without ever exposing token values or lengths.
+ */
+export function getWhatsAppVerifyTokenDiagnostic(): WhatsAppVerifyTokenDiagnostic {
+  const primaryConfigured = Boolean(process.env.WHATSAPP_VERIFY_TOKEN?.trim());
+  const legacyFallbackConfigured = Boolean(process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim());
+  const activeSource = primaryConfigured
+    ? 'WHATSAPP_VERIFY_TOKEN'
+    : legacyFallbackConfigured
+      ? 'WHATSAPP_WEBHOOK_VERIFY_TOKEN'
+      : 'NONE';
+
+  return {
+    configured: primaryConfigured || legacyFallbackConfigured,
+    activeSource,
+    primaryConfigured,
+    legacyFallbackConfigured,
+    bothConfigured: primaryConfigured && legacyFallbackConfigured,
+  };
 }
 
 export function getWhatsAppConfigStatus() {
   const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim() || '';
   const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() || '';
   const wabaId = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID?.trim() || '';
-  const verifyToken = getWhatsAppWebhookVerifyToken();
+  const verifyTokenDiag = getWhatsAppVerifyTokenDiagnostic();
   const appSecret = getWhatsAppAppSecret();
   const metaAppId = process.env.META_APP_ID?.trim() || '';
 
@@ -167,16 +207,17 @@ export function getWhatsAppConfigStatus() {
   if (!token) missingVars.push('WHATSAPP_ACCESS_TOKEN');
   if (!phoneId) missingVars.push('WHATSAPP_PHONE_NUMBER_ID');
   if (!wabaId) missingVars.push('WHATSAPP_BUSINESS_ACCOUNT_ID');
-  if (!verifyToken) missingVars.push('WHATSAPP_WEBHOOK_VERIFY_TOKEN');
-  if (!appSecret) missingVars.push('WHATSAPP_APP_SECRET');
+  if (!verifyTokenDiag.configured) missingVars.push('WHATSAPP_VERIFY_TOKEN');
+  if (!appSecret) missingVars.push('META_APP_SECRET');
 
   return {
-    configured: Boolean(token && phoneId && wabaId && verifyToken && appSecret),
+    configured: Boolean(token && phoneId && wabaId && verifyTokenDiag.configured && appSecret),
     sendConfigured: Boolean(token && phoneId),
     missingVars,
     phoneNumberIdSet: Boolean(phoneId),
     wabaIdSet: Boolean(wabaId),
-    verifyTokenSet: Boolean(verifyToken),
+    verifyTokenSet: verifyTokenDiag.configured,
+    verifyTokenSource: verifyTokenDiag.activeSource,
     appSecretSet: Boolean(appSecret),
     metaAppIdSet: Boolean(metaAppId),
     webhookPath: '/api/webhooks/whatsapp',

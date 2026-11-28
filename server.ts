@@ -56,6 +56,7 @@ import {
 } from './src/lib/whatsappCloud';
 import {
   getWebhookMonitoringState,
+  handleWhatsAppWebhookDiagnostic,
   handleWhatsAppWebhookGet,
   handleWhatsAppWebhookMethodNotAllowed,
   handleWhatsAppWebhookPost,
@@ -1822,6 +1823,13 @@ async function startServer() {
 
   // Official Meta WhatsApp Cloud API Webhook Challenge Verification (GET)
   app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
+    const hasHubParams =
+      'hub.mode' in req.query || 'hub.verify_token' in req.query || 'hub.challenge' in req.query;
+    if (!hasHubParams && req.query.diagnostic === '1') {
+      const diag = handleWhatsAppWebhookDiagnostic(req.header('x-request-id'));
+      res.set(diag.headers).status(diag.status).send(diag.body);
+      return;
+    }
     const result = handleWhatsAppWebhookGet({
       mode: typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : undefined,
       token: typeof req.query['hub.verify_token'] === 'string' ? req.query['hub.verify_token'] : undefined,

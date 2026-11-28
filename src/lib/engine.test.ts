@@ -479,23 +479,30 @@ test('website-first lead priority sorts Group 1 -> Group 2 -> Group 3 and filter
   assert.equal(matchesWebsiteFilterTab('MANUAL VERIFICATION REQUIRED', 'https://a.in', 'website_verification_pending'), true);
 });
 
-test('WhatsApp env var aliases support WHATSAPP_VERIFY_TOKEN and META_APP_SECRET fallbacks', () => {
+test('WhatsApp env var precedence uses WHATSAPP_VERIFY_TOKEN and META_APP_SECRET first with legacy fallbacks', () => {
   const prevWvt = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
   const prevVt = process.env.WHATSAPP_VERIFY_TOKEN;
   const prevWas = process.env.WHATSAPP_APP_SECRET;
   const prevMas = process.env.META_APP_SECRET;
 
   try {
-    delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
-    process.env.WHATSAPP_VERIFY_TOKEN = 'alias_verify_token';
-    assert.equal(getWhatsAppWebhookVerifyToken(), 'alias_verify_token');
+    // Legacy fallback works when primary is unset
+    delete process.env.WHATSAPP_VERIFY_TOKEN;
+    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = 'legacy_verify_token';
+    assert.equal(getWhatsAppWebhookVerifyToken(), 'legacy_verify_token');
 
-    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = 'primary_verify_token';
+    // Primary WHATSAPP_VERIFY_TOKEN takes precedence over stale legacy WHATSAPP_WEBHOOK_VERIFY_TOKEN
+    process.env.WHATSAPP_VERIFY_TOKEN = 'primary_verify_token';
     assert.equal(getWhatsAppWebhookVerifyToken(), 'primary_verify_token');
 
-    delete process.env.WHATSAPP_APP_SECRET;
-    process.env.META_APP_SECRET = 'alias_meta_secret';
-    assert.equal(getWhatsAppAppSecret(), 'alias_meta_secret');
+    // Legacy WHATSAPP_APP_SECRET works when META_APP_SECRET is unset
+    delete process.env.META_APP_SECRET;
+    process.env.WHATSAPP_APP_SECRET = 'legacy_app_secret';
+    assert.equal(getWhatsAppAppSecret(), 'legacy_app_secret');
+
+    // Primary META_APP_SECRET takes precedence over legacy WHATSAPP_APP_SECRET
+    process.env.META_APP_SECRET = 'primary_meta_secret';
+    assert.equal(getWhatsAppAppSecret(), 'primary_meta_secret');
   } finally {
     if (prevWvt !== undefined) process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = prevWvt;
     else delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;

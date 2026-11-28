@@ -51,22 +51,25 @@ export function verifyMetaChallenge(
   missingConfig?: boolean;
   errorCode?: 'MISSING_CONFIG' | 'BAD_REQUEST' | 'INVALID_TOKEN';
 } {
-  if (!expectedVerifyToken || !expectedVerifyToken.trim()) {
+  const normalizedExpected = (expectedVerifyToken || '').trim();
+  if (!normalizedExpected) {
     return {
       ok: false,
       missingConfig: true,
       errorCode: 'MISSING_CONFIG',
-      reason: 'WHATSAPP_VERIFY_TOKEN (or WHATSAPP_WEBHOOK_VERIFY_TOKEN) is not configured on the server.',
+      reason: 'WHATSAPP_VERIFY_TOKEN (or legacy WHATSAPP_WEBHOOK_VERIFY_TOKEN) is not configured on the server.',
     };
   }
-  if (!mode || !token || !challenge) {
+  const normalizedMode = (mode || '').trim();
+  const normalizedToken = (token || '').trim();
+  if (!normalizedMode || !normalizedToken || !challenge) {
     return {
       ok: false,
       errorCode: 'BAD_REQUEST',
       reason: 'Missing required Meta verification parameters (hub.mode, hub.verify_token, hub.challenge).',
     };
   }
-  if (mode !== 'subscribe') {
+  if (normalizedMode !== 'subscribe') {
     return {
       ok: false,
       errorCode: 'BAD_REQUEST',
@@ -80,8 +83,8 @@ export function verifyMetaChallenge(
       reason: 'Invalid hub.challenge parameter.',
     };
   }
-  const a = Buffer.from(token);
-  const b = Buffer.from(expectedVerifyToken.trim());
+  const a = Buffer.from(normalizedToken, 'utf8');
+  const b = Buffer.from(normalizedExpected, 'utf8');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
     return {
       ok: false,

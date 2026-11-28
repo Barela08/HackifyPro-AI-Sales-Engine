@@ -3,6 +3,7 @@ import { verifyMetaChallenge, verifyMetaWebhookSignature } from './whatsappSecur
 import {
   enqueueWebhookMessages,
   getWhatsAppAppSecret,
+  getWhatsAppVerifyTokenDiagnostic,
   getWhatsAppWebhookVerifyToken,
   recordWebhookLog,
   type AIAutonomousGenerator,
@@ -103,6 +104,7 @@ function emitStructuredWebhookLog(entry: {
     statusesUpdated?: number;
   };
   reason?: string;
+  verifyTokenSource?: 'WHATSAPP_VERIFY_TOKEN' | 'WHATSAPP_WEBHOOK_VERIFY_TOKEN' | 'NONE';
 }) {
   // Never log secrets, verify tokens, signatures, phone numbers, or customer message bodies
   const payload = {
@@ -115,6 +117,7 @@ function emitStructuredWebhookLog(entry: {
     event: entry.event,
     ...(entry.counts ? { counts: entry.counts } : {}),
     ...(entry.reason ? { reason: entry.reason } : {}),
+    ...(entry.verifyTokenSource ? { verifyTokenSource: entry.verifyTokenSource } : {}),
     consecutiveFailures: monitoringState.consecutiveFailures,
     ...(monitoringState.alertActive ? { alert: 'REPEATED_WEBHOOK_FAILURES' } : {}),
   };
@@ -215,6 +218,23 @@ function validateWebhookPayloadStructure(
   return { valid: true };
 }
 
+export function handleWhatsAppWebhookDiagnostic(inboundRequestId?: string | null): WebhookHttpResponse {
+  const requestId = resolveRequestId(inboundRequestId);
+  const tokenDiag = getWhatsAppVerifyTokenDiagnostic();
+  const appSecretConfigured = Boolean(getWhatsAppAppSecret());
+
+  return jsonResponse(200, requestId, {
+    webhook: 'whatsapp',
+    status: tokenDiag.configured && appSecretConfigured ? 'configured' : 'incomplete',
+    verifyTokenConfigured: tokenDiag.configured,
+    primaryVerifyTokenSet: tokenDiag.primaryConfigured,
+    legacyVerifyTokenSet: tokenDiag.legacyFallbackConfigured,
+    bothVerifyTokensSet: tokenDiag.bothConfigured,
+    activeVerifyTokenSource: tokenDiag.activeSource,
+    appSecretConfigured,
+  });
+}
+
 export function handleWhatsAppWebhookGet(params: {
   mode?: string;
   token?: string;
@@ -222,6 +242,7 @@ export function handleWhatsAppWebhookGet(params: {
   requestId?: string;
 }): WebhookHttpResponse {
   const requestId = resolveRequestId(params.requestId);
+  const tokenDiag = getWhatsAppVerifyTokenDiagnostic();
   const verifyToken = getWhatsAppWebhookVerifyToken();
   const check = verifyMetaChallenge(params.mode, params.token, params.challenge, verifyToken);
 
@@ -238,8 +259,8 @@ export function handleWhatsAppWebhookGet(params: {
     method: 'GET',
     signatureValid: check.ok,
     eventSummary: check.ok
-      ? `Webhook verification challenge succeeded (${requestId})`
-      : `Verification failed (${statusCode}): ${check.reason}`,
+      ? `Webhook verification challenge succeeded (${requestId}, source=${tokenDiag.activeSource})`
+      : `Verification failed (${statusCode}, source=${tokenDiag.activeSource}): ${check.reason}`,
     statusCode,
     error: check.ok ? undefined : check.reason,
   });
@@ -251,11 +272,18 @@ export function handleWhatsAppWebhookGet(params: {
     statusCode,
     event: check.ok ? 'webhook_verified' : 'webhook_verification_rejected',
     reason: check.ok ? undefined : check.reason,
+    verifyTokenSource: tokenDiag.activeSource,
   });
 
   if (!check.ok || !check.challenge) {
     return jsonResponse(statusCode, requestId, {
       error: check.reason || 'Webhook verification failed.',
+      diagnostic: {
+        verifyTokenConfigured: tokenDiag.configured,
+        activeVerifyTokenSource: tokenDiag.activeSource,
+        primaryVerifyTokenSet: tokenDiag.primaryConfigured,
+        legacyVerifyTokenSet: tokenDiag.legacyFallbackConfigured,
+      },
     });
   }
 

@@ -89,6 +89,97 @@ test('1. Valid Meta GET verification returns exact hub.challenge as plain text w
   });
 });
 
+test('1b. WHATSAPP_VERIFY_TOKEN takes precedence over stale legacy WHATSAPP_WEBHOOK_VERIFY_TOKEN and handles accidental whitespace', async () => {
+  await withWhatsAppEnv(
+    {
+      WHATSAPP_VERIFY_TOKEN: '  new_primary_token_2026\n',
+      WHATSAPP_WEBHOOK_VERIFY_TOKEN: 'stale_legacy_token_old',
+    },
+    async () => {
+      // Matches primary token even with accidental trailing newline in env and spaces in query
+      const okRes = await GET(
+        new Request(
+          'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=%20new_primary_token_2026%20&hub.challenge=chal_ws_1'
+        )
+      );
+      assert.equal(okRes.status, 200);
+      assert.equal(await okRes.text(), 'chal_ws_1');
+
+      // Stale legacy token is rejected when WHATSAPP_VERIFY_TOKEN is set
+      const staleRes = await GET(
+        new Request(
+          'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=stale_legacy_token_old&hub.challenge=chal_ws_1'
+        )
+      );
+      assert.equal(staleRes.status, 403);
+      const staleBody = await staleRes.text();
+      assert.ok(!staleBody.includes('new_primary_token_2026'));
+      assert.ok(!staleBody.includes('stale_legacy_token_old'));
+      const parsed = JSON.parse(staleBody) as {
+        error: string;
+        diagnostic: { verifyTokenConfigured: boolean; activeVerifyTokenSource: string };
+      };
+      assert.equal(parsed.diagnostic.verifyTokenConfigured, true);
+      assert.equal(parsed.diagnostic.activeVerifyTokenSource, 'WHATSAPP_VERIFY_TOKEN');
+    }
+  );
+
+  // Explicit legacy fallback works when WHATSAPP_VERIFY_TOKEN is unset
+  await withWhatsAppEnv({ WHATSAPP_WEBHOOK_VERIFY_TOKEN: 'legacy_only_token' }, async () => {
+    const legacyRes = await GET(
+      new Request(
+        'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=legacy_only_token&hub.challenge=chal_legacy_2'
+      )
+    );
+    assert.equal(legacyRes.status, 200);
+    assert.equal(await legacyRes.text(), 'chal_legacy_2');
+  });
+});
+
+test('1c. Safe diagnostic (?diagnostic=1) reports config status without ever exposing token values', async () => {
+  await withWhatsAppEnv(
+    { WHATSAPP_VERIFY_TOKEN: 'super_secret_never_leak_999', META_APP_SECRET: 'super_app_secret_888' },
+    async () => {
+      const diagRes = await GET(
+        new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?diagnostic=1')
+      );
+      assert.equal(diagRes.status, 200);
+      const rawText = await diagRes.text();
+      assert.ok(!rawText.includes('super_secret_never_leak_999'));
+      assert.ok(!rawText.includes('super_app_secret_888'));
+      const json = JSON.parse(rawText) as {
+        verifyTokenConfigured: boolean;
+        primaryVerifyTokenSet: boolean;
+        legacyVerifyTokenSet: boolean;
+        activeVerifyTokenSource: string;
+        appSecretConfigured: boolean;
+        status: string;
+      };
+      assert.equal(json.verifyTokenConfigured, true);
+      assert.equal(json.primaryVerifyTokenSet, true);
+      assert.equal(json.legacyVerifyTokenSet, false);
+      assert.equal(json.activeVerifyTokenSource, 'WHATSAPP_VERIFY_TOKEN');
+      assert.equal(json.appSecretConfigured, true);
+      assert.equal(json.status, 'configured');
+    }
+  );
+
+  await withWhatsAppEnv({}, async () => {
+    const unconfRes = await GET(
+      new Request('https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?diagnostic=1')
+    );
+    assert.equal(unconfRes.status, 200);
+    const json = (await unconfRes.json()) as {
+      verifyTokenConfigured: boolean;
+      activeVerifyTokenSource: string;
+      status: string;
+    };
+    assert.equal(json.verifyTokenConfigured, false);
+    assert.equal(json.activeVerifyTokenSource, 'NONE');
+    assert.equal(json.status, 'incomplete');
+  });
+});
+
 test('2 & 3. GET verification rejects invalid token with 403 and missing/malformed params with 400', async () => {
   await withWhatsAppEnv({ WHATSAPP_VERIFY_TOKEN: 'verify_secret_token_2026' }, async () => {
     // Invalid verification token -> 403
@@ -98,6 +189,14 @@ test('2 & 3. GET verification rejects invalid token with 403 and missing/malform
       )
     );
     assert.equal(badToken.status, 403);
+
+    // Whitespace-only hub.verify_token -> 400
+    const blankToken = await GET(
+      new Request(
+        'https://hackifyproaiengine.nileshbarela.site/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=%20%20%20&hub.challenge=111'
+      )
+    );
+    assert.equal(blankToken.status, 400);
 
     // Missing all verification parameters -> 400
     const missingAll = await GET(

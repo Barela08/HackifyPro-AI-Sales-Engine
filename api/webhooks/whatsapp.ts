@@ -1,6 +1,7 @@
 import type { LeadStatus } from '../../src/lib/types.js';
 import type { AIAutonomousGenerator } from '../../src/lib/whatsappCloud.js';
 import {
+  handleWhatsAppWebhookDiagnostic,
   handleWhatsAppWebhookGet,
   handleWhatsAppWebhookMethodNotAllowed,
   handleWhatsAppWebhookPost,
@@ -191,6 +192,13 @@ export async function GET(request: Request): Promise<Response> {
   const requestId = resolveRequestId(request.headers.get('x-request-id'));
   try {
     const url = new URL(request.url);
+    const hasHubParams =
+      url.searchParams.has('hub.mode') ||
+      url.searchParams.has('hub.verify_token') ||
+      url.searchParams.has('hub.challenge');
+    if (!hasHubParams && url.searchParams.get('diagnostic') === '1') {
+      return toWebResponse(handleWhatsAppWebhookDiagnostic(requestId));
+    }
     const result = handleWhatsAppWebhookGet({
       mode: url.searchParams.get('hub.mode') ?? undefined,
       token: url.searchParams.get('hub.verify_token') ?? undefined,

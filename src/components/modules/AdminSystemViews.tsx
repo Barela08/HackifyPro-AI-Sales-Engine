@@ -419,8 +419,8 @@ export const AIProvidersView: React.FC<{
               <li>WHATSAPP_ACCESS_TOKEN=... (System User permanent token)</li>
               <li>WHATSAPP_PHONE_NUMBER_ID=...</li>
               <li>WHATSAPP_BUSINESS_ACCOUNT_ID=...</li>
-              <li>WHATSAPP_WEBHOOK_VERIFY_TOKEN=... (or WHATSAPP_VERIFY_TOKEN)</li>
-              <li>WHATSAPP_APP_SECRET=... (or META_APP_SECRET for X-Hub-Signature-256)</li>
+              <li>WHATSAPP_VERIFY_TOKEN=... (legacy fallback: WHATSAPP_WEBHOOK_VERIFY_TOKEN)</li>
+              <li>META_APP_SECRET=... (legacy fallback: WHATSAPP_APP_SECRET for X-Hub-Signature-256)</li>
               <li>META_APP_ID=...</li>
             </ul>
             <p className="text-[11px] text-slate-500 pt-1">
