@@ -23,10 +23,14 @@ test('every collection in firebase-blueprint.json has an explicit match block in
   }
 });
 
-test('immutable auditLogs, immutable suppressionList updates, and no blanket isSignedIn list reads exist', () => {
+test('immutable auditLogs, immutable whatsapp_audit_logs/webhook_events, and no blanket isSignedIn list reads exist', () => {
   assert.match(rules, /match \/auditLogs\/\{logId\}[\s\S]*allow update: if false;[\s\S]*allow delete: if false;/);
+  assert.match(rules, /match \/whatsapp_audit_logs\/\{logId\}[\s\S]*allow update: if false;[\s\S]*allow delete: if false;/);
+  assert.match(rules, /match \/whatsapp_webhook_events\/\{eventId\}[\s\S]*allow update: if false;[\s\S]*allow delete: if false;/);
   assert.match(rules, /match \/suppressionList\/\{suppressionId\}[\s\S]*allow update: if false;/);
   assert.match(rules, /'Do Not Contact'/);
   assert.doesNotMatch(rules, /allow list:\s*if\s*isSignedIn\(\);/);
   assert.doesNotMatch(rules, /allow read:\s*if\s*isSignedIn\(\);/);
+  assert.match(rules, /match \/integrationSettings\/\{integrationId\}[\s\S]*allow list: if isVerifiedUser\(\)/);
+  assert.doesNotMatch(rules, /kapsoApiKey|webhookSecret/);
 });

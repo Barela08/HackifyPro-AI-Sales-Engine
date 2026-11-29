@@ -31,6 +31,12 @@ import {
   Menu,
   X,
   LogOut,
+  QrCode,
+  ExternalLink,
+  Inbox,
+  Bot,
+  Workflow,
+  Radio,
 } from 'lucide-react';
 import type { ModuleId, UserProfile } from '../lib/types';
 import { canAccessModule } from '../lib/rbac';
@@ -38,7 +44,7 @@ import { canAccessModule } from '../lib/rbac';
 export interface NavItem {
   id: ModuleId;
   label: string;
-  group: 'Core' | 'Discovery & Research' | 'WhatsApp AI & Sales' | 'CRM & Revenue' | 'Integrations & Security';
+  group: 'Core' | 'Discovery & Research' | 'Self-Hosted Messaging & AI' | 'WhatsApp AI & Sales' | 'CRM & Revenue' | 'Integrations & Security';
   icon: React.ComponentType<{ className?: string }>;
 }
 
@@ -46,6 +52,12 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', group: 'Core', icon: LayoutDashboard },
   { id: 'analytics', label: 'Analytics', group: 'Core', icon: BarChart3 },
   { id: 'notifications', label: 'Notifications', group: 'Core', icon: Bell },
+
+  { id: 'messaging-overview', label: 'Messaging Overview', group: 'Self-Hosted Messaging & AI', icon: Radio },
+  { id: 'messaging-connections', label: 'QR Device Connections', group: 'Self-Hosted Messaging & AI', icon: QrCode },
+  { id: 'self-hosted-inbox', label: 'Self-hosted Inbox', group: 'Self-Hosted Messaging & AI', icon: Inbox },
+  { id: 'ai-conversations', label: 'AI Conversations', group: 'Self-Hosted Messaging & AI', icon: Bot },
+  { id: 'automation-builder', label: 'Automation Builder', group: 'Self-Hosted Messaging & AI', icon: Workflow },
 
   { id: 'business-finder', label: 'Opportunity Finder', group: 'Discovery & Research', icon: Search },
   { id: 'search-results', label: 'Search Results & Prep', group: 'Discovery & Research', icon: ListFilter },
@@ -55,6 +67,9 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'website-auditor', label: 'Website Auditor', group: 'Discovery & Research', icon: Globe },
   { id: 'competitor-research', label: 'Competitor Research', group: 'Discovery & Research', icon: GitCompare },
 
+  { id: 'kapso-inbox', label: 'Kapso WhatsApp Inbox', group: 'WhatsApp AI & Sales', icon: Smartphone },
+  { id: 'kapso-settings', label: 'Kapso Settings', group: 'WhatsApp AI & Sales', icon: Settings },
+  { id: 'whatsapp-companion', label: 'WhatsApp Companion', group: 'WhatsApp AI & Sales', icon: ExternalLink },
   { id: 'whatsapp-copilot', label: 'WhatsApp AI Inbox', group: 'WhatsApp AI & Sales', icon: Smartphone },
   { id: 'whatsapp-outbound', label: 'WhatsApp Outbound', group: 'WhatsApp AI & Sales', icon: Send },
   { id: 'message-queue', label: 'Message Review Queue', group: 'WhatsApp AI & Sales', icon: ListChecks },
@@ -62,13 +77,13 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'conversation-manager', label: 'Conversation Logs', group: 'WhatsApp AI & Sales', icon: MessagesSquare },
   { id: 'knowledge-base', label: 'Services & KB', group: 'WhatsApp AI & Sales', icon: BookOpen },
 
-  { id: 'customer-crm', label: 'Customer CRM', group: 'CRM & Revenue', icon: Users },
+  { id: 'customer-crm', label: 'CRM Contacts', group: 'CRM & Revenue', icon: Users },
   { id: 'sales-pipeline', label: 'Sales Pipeline', group: 'CRM & Revenue', icon: Kanban },
-  { id: 'followup-manager', label: 'Follow-up Planner', group: 'CRM & Revenue', icon: CalendarClock },
+  { id: 'followup-manager', label: 'Follow-up Manager', group: 'CRM & Revenue', icon: CalendarClock },
   { id: 'quotation-manager', label: 'Quotations', group: 'CRM & Revenue', icon: FileText },
   { id: 'business-categories', label: 'Business Categories', group: 'CRM & Revenue', icon: Layers },
 
-  { id: 'ai-providers', label: 'Integrations & Meta API', group: 'Integrations & Security', icon: Cpu },
+  { id: 'ai-providers', label: 'AI Settings & APIs', group: 'Integrations & Security', icon: Cpu },
   { id: 'usage-billing', label: 'Usage & Rate Limits', group: 'Integrations & Security', icon: Gauge },
   { id: 'admin-panel', label: 'Admin Panel', group: 'Integrations & Security', icon: Shield },
   { id: 'security-center', label: 'Security & Suppression', group: 'Integrations & Security', icon: Lock },
@@ -79,6 +94,7 @@ export const NAV_ITEMS: NavItem[] = [
 
 const GROUPS: NavItem['group'][] = [
   'Core',
+  'Self-Hosted Messaging & AI',
   'Discovery & Research',
   'WhatsApp AI & Sales',
   'CRM & Revenue',
@@ -239,10 +255,10 @@ export const Layout: React.FC<LayoutProps> = ({
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => handleSelect('whatsapp-copilot')}
+              onClick={() => handleSelect('self-hosted-inbox')}
               className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              WhatsApp Inbox
+              Self-hosted Inbox
             </button>
             <button
               type="button"

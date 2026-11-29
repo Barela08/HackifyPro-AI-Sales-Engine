@@ -7,7 +7,10 @@ import { exportLeadsToCsv } from '../../lib/csv';
 import { buildDedupKey, normalizeDomain, normalizeIndianPhone } from '../../lib/dedup';
 import { clampNumber, clampString } from '../../lib/validation';
 import type {
+  AdminMessagingControls,
   ProviderHealthEnum,
+  QrMessagingOverview,
+  SelfHostedChatSnapshot,
   UserProfile,
   UserRole,
   UserStatus,
@@ -139,9 +142,15 @@ export const AIProvidersView: React.FC<{
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
+  const [chatControls, setChatControls] = useState<AdminMessagingControls | null>(null);
+  const [savingControls, setSavingControls] = useState(false);
+
   const loadStatuses = () => {
     authedFetch<ProviderStatusResponse>('/api/providers/status')
       .then(setProviderStatus)
+      .catch(() => {});
+    authedFetch<{ controls: AdminMessagingControls }>('/api/chat/admin-controls')
+      .then((res) => setChatControls(res.controls))
       .catch(() => {});
   };
 
@@ -149,11 +158,35 @@ export const AIProvidersView: React.FC<{
     loadStatuses();
   }, []);
 
+  const handleSaveChatControls = async (patch: Partial<AdminMessagingControls>) => {
+    setSavingControls(true);
+    setSavedMsg(null);
+    try {
+      const res = await authedFetch<{ controls: AdminMessagingControls }>('/api/chat/admin-controls', {
+        method: 'POST',
+        body: JSON.stringify(patch),
+      });
+      setChatControls(res.controls);
+      await createRecord('auditLogs', {
+        ownerId: profile.uid,
+        actorEmail: profile.email,
+        action: 'Updated Self-Hosted AI Admin Controls',
+        targetCollection: 'adminMessagingControls',
+        details: `Global AI=${res.controls.globalAiEnabled}, Mode=${res.controls.mode}, EmergencyStop=${res.controls.emergencyStop}`,
+        severity: res.controls.emergencyStop ? 'critical' : 'info',
+      });
+      setSavedMsg('Autonomous self-hosted AI & safety controls updated.');
+    } catch (err: unknown) {
+      setTestResult({ ok: false, text: err instanceof Error ? err.message : 'Unable to update controls.' });
+    } finally {
+      setSavingControls(false);
+    }
+  };
+
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavedMsg(null);
-    await setRecordWithId('aiConfigurations', 'primary_config', {
-      ownerId: profile.uid,
+    const payload = {
       provider,
       model: clampString(model, 120),
       temperature: clampNumber(temperature, 0, 2, 0.4),
@@ -161,7 +194,15 @@ export const AIProvidersView: React.FC<{
       timeoutMs: clampNumber(timeoutMs, 1000, 120000, 20000),
       dailyLimitCalls: clampNumber(dailyLimitCalls, 1, 1000000, 500),
       fallbackProvider: clampString(fallbackProvider, 80),
-    });
+    };
+    if (existingCfg) {
+      await updateRecord('aiConfigurations', existingCfg.id, payload);
+    } else {
+      await setRecordWithId('aiConfigurations', 'primary_config', {
+        ownerId: profile.uid,
+        ...payload,
+      });
+    }
     await createRecord('auditLogs', {
       ownerId: profile.uid,
       actorEmail: profile.email,
@@ -176,8 +217,7 @@ export const AIProvidersView: React.FC<{
   const handleSaveIntegrationSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavedMsg(null);
-    await setRecordWithId('integrationSettings', 'primary_integration_settings', {
-      ownerId: profile.uid,
+    const payload = {
       tavilyDailyLimit: clampNumber(tavilyDailyLimit, 1, 100000, 200),
       tavilyMonthlyLimit: clampNumber(tavilyMonthlyLimit, 10, 1000000, 4000),
       searchConcurrencyLimit: clampNumber(searchConcurrencyLimit, 1, 20, 3),
@@ -188,7 +228,15 @@ export const AIProvidersView: React.FC<{
       scoringWeightOutdatedWebsite: clampNumber(wOutdated, 0, 100, 30),
       scoringWeightMissingEnquiry: clampNumber(wNoEnquiry, 0, 100, 12),
       scoringWeightMissingBooking: clampNumber(wNoBooking, 0, 100, 10),
-    });
+    };
+    if (existingInt) {
+      await updateRecord('integrationSettings', existingInt.id, payload);
+    } else {
+      await setRecordWithId('integrationSettings', 'primary_integration_settings', {
+        ownerId: profile.uid,
+        ...payload,
+      });
+    }
     await createRecord('auditLogs', {
       ownerId: profile.uid,
       actorEmail: profile.email,
@@ -650,6 +698,215 @@ export const AIProvidersView: React.FC<{
 
         {savedMsg && <p className="text-xs font-medium text-emerald-700">{savedMsg}</p>}
       </section>
+
+      {/* Self-Hosted Messaging & Autonomous AI Admin Control Center */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-slate-900">
+              Self-Hosted Chat &amp; Autonomous AI Admin Control Center
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Server-enforced Global AI toggle, Automatic vs Manual mode, Emergency STOP switch, message throttling, and allowed business hours.
+            </p>
+          </div>
+          {chatControls && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={savingControls}
+                onClick={() => void handleSaveChatControls({ globalAiEnabled: !chatControls.globalAiEnabled })}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
+                  chatControls.globalAiEnabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                }`}
+              >
+                Global AI: {chatControls.globalAiEnabled ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                disabled={savingControls}
+                onClick={() =>
+                  void handleSaveChatControls({
+                    mode: chatControls.mode === 'automatic' ? 'manual' : 'automatic',
+                  })
+                }
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border bg-indigo-50 text-indigo-800 border-indigo-200 cursor-pointer"
+              >
+                Mode: {chatControls.mode === 'automatic' ? 'Automatic' : 'Manual Only'}
+              </button>
+              <button
+                type="button"
+                disabled={savingControls}
+                onClick={() => void handleSaveChatControls({ emergencyStop: !chatControls.emergencyStop })}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
+                  chatControls.emergencyStop
+                    ? 'bg-rose-600 text-white border-rose-700'
+                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                }`}
+              >
+                {chatControls.emergencyStop ? 'EMERGENCY STOP ACTIVE (Click to Resume)' : 'Activate Emergency STOP'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {chatControls && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSaveChatControls({
+                maxAiRepliesPerConversation: chatControls.maxAiRepliesPerConversation,
+                minAiReplyIntervalSeconds: chatControls.minAiReplyIntervalSeconds,
+                maxMessagesPerMinutePerDevice: chatControls.maxMessagesPerMinutePerDevice,
+                businessHours: chatControls.businessHours,
+              });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs"
+          >
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Max AI Replies / Conversation</label>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={chatControls.maxAiRepliesPerConversation}
+                onChange={(e) =>
+                  setChatControls({
+                    ...chatControls,
+                    maxAiRepliesPerConversation: clampNumber(e.target.value, 1, 100, 8),
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Min Reply Interval (Seconds)</label>
+              <input
+                type="number"
+                min={0}
+                max={3600}
+                value={chatControls.minAiReplyIntervalSeconds}
+                onChange={(e) =>
+                  setChatControls({
+                    ...chatControls,
+                    minAiReplyIntervalSeconds: clampNumber(e.target.value, 0, 3600, 2),
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Max Messages / Min / Device</label>
+              <input
+                type="number"
+                min={1}
+                max={300}
+                value={chatControls.maxMessagesPerMinutePerDevice}
+                onChange={(e) =>
+                  setChatControls({
+                    ...chatControls,
+                    maxMessagesPerMinutePerDevice: clampNumber(e.target.value, 1, 300, 30),
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Business Hours Timezone</label>
+              <input
+                type="text"
+                value={chatControls.businessHours.timezone}
+                onChange={(e) =>
+                  setChatControls({
+                    ...chatControls,
+                    businessHours: { ...chatControls.businessHours, timezone: e.target.value },
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Start Hour (0-23)</label>
+              <input
+                type="number"
+                min={0}
+                max={23}
+                value={chatControls.businessHours.startHour}
+                onChange={(e) =>
+                  setChatControls({
+                    ...chatControls,
+                    businessHours: {
+                      ...chatControls.businessHours,
+                      startHour: clampNumber(e.target.value, 0, 23, 9),
+                    },
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">End Hour (1-24)</label>
+              <input
+                type="number"
+                min={1}
+                max={24}
+                value={chatControls.businessHours.endHour}
+                onChange={(e) =>
+                  setChatControls({
+                    ...chatControls,
+                    businessHours: {
+                      ...chatControls.businessHours,
+                      endHour: clampNumber(e.target.value, 1, 24, 21),
+                    },
+                  })
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-slate-700 sm:mt-6 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={chatControls.businessHours.enabled}
+                onChange={(e) =>
+                  setChatControls({
+                    ...chatControls,
+                    businessHours: { ...chatControls.businessHours, enabled: e.target.checked },
+                  })
+                }
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              <span>Enforce Business Hours</span>
+            </label>
+            <label className="flex items-center gap-2 text-slate-700 sm:mt-6 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={chatControls.businessHours.allowWeekends}
+                onChange={(e) =>
+                  setChatControls({
+                    ...chatControls,
+                    businessHours: { ...chatControls.businessHours, allowWeekends: e.target.checked },
+                  })
+                }
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              <span>Allow Weekends</span>
+            </label>
+
+            <div className="sm:col-span-2 lg:col-span-4">
+              <button
+                type="submit"
+                disabled={savingControls}
+                className="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+              >
+                {savingControls ? 'Saving Controls...' : 'Save Self-Hosted AI & Safety Controls'}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
     </div>
   );
 };
@@ -811,9 +1068,29 @@ export const AdminPanelView: React.FC<{
   profile: UserProfile;
 }> = ({ data, profile }) => {
   const [msg, setMsg] = useState<string | null>(null);
+  const [qrOverview, setQrOverview] = useState<QrMessagingOverview | null>(null);
+  const [waSnapshot, setWaSnapshot] = useState<WhatsAppWorkspaceSnapshot | null>(null);
+  const [userPage, setUserPage] = useState(1);
+
+  const loadAdminMetrics = () => {
+    authedFetch<QrMessagingOverview>('/api/qr-messaging/overview').then(setQrOverview).catch(() => {});
+    authedFetch<WhatsAppWorkspaceSnapshot>('/api/whatsapp/workspace').then(setWaSnapshot).catch(() => {});
+  };
+
+  useEffect(() => {
+    loadAdminMetrics();
+  }, []);
 
   const handleRoleChange = async (target: UserProfile, role: UserRole) => {
     await updateRecord('users', target.id, { role });
+    const updatedAdmins = data.users
+      .map((u) => (u.id === target.id ? { ...u, role } : u))
+      .filter((u) => u.role === 'Master Admin' || u.role === 'Admin')
+      .map((u) => u.email);
+    await authedFetch('/api/admin/roles-sync', {
+      method: 'POST',
+      body: JSON.stringify({ adminEmails: updatedAdmins }),
+    }).catch(() => {});
     await createRecord('auditLogs', {
       ownerId: profile.uid,
       actorEmail: profile.email,
@@ -838,73 +1115,189 @@ export const AdminPanelView: React.FC<{
     setMsg(`Updated ${target.email} status to ${status}.`);
   };
 
-  return (
-    <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-      <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-        <div>
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Admin Panel &amp; RBAC User Management ({data.users.length})
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Roles are enforced both in Firestore security rules and UI permissions.
-          </p>
-        </div>
-        {msg && <span className="text-xs font-medium text-emerald-700">{msg}</span>}
-      </div>
+  const pendingDraftsCount =
+    data.messageDrafts.filter((d) => d.status === 'Draft').length +
+    data.generatedMessages.filter((m) => m.reviewStatus === 'Pending Review').length;
+  const dueFollowUpsCount = data.followUpTasks.filter((t) => t.status === 'Due').length;
+  const failedOpsCount =
+    (waSnapshot?.usageStats.failedCount ?? 0) +
+    (waSnapshot?.deadLetterJobs.length ?? 0) +
+    data.backgroundJobs.filter((j) => j.status === 'Failed').length;
+  const connectedDevicesCount = qrOverview?.activeConnectedDevicesCount ?? 0;
+  const activeIntegrationsCount =
+    (qrOverview?.officialAdapter.configured ? 1 : 0) + (connectedDevicesCount > 0 ? 1 : 0);
+  const securityEventsCount = (qrOverview?.securityEvents.length ?? 0) + data.suppressionList.length;
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
-            <tr>
-              <th className="py-2.5 px-4 font-semibold">User</th>
-              <th className="py-2.5 px-4 font-semibold">Role</th>
-              <th className="py-2.5 px-4 font-semibold">Account Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {data.users.map((u) => {
-              const isSelfMaster = u.email === 'nbmodapk@gmail.com';
-              return (
-                <tr key={u.id}>
-                  <td className="py-3 px-4">
-                    <p className="font-medium text-slate-900">{u.displayName}</p>
-                    <p className="text-xs text-slate-500">{u.email}</p>
-                  </td>
-                  <td className="py-3 px-4">
-                    <select
-                      aria-label={`Role for ${u.email}`}
-                      disabled={isSelfMaster}
-                      value={u.role}
-                      onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
-                      className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white disabled:opacity-60"
-                    >
-                      <option value="Master Admin">Master Admin</option>
-                      <option value="Admin">Admin</option>
-                      <option value="Sales Manager">Sales Manager</option>
-                      <option value="Sales Agent">Sales Agent</option>
-                      <option value="Analyst">Analyst</option>
-                    </select>
-                  </td>
-                  <td className="py-3 px-4">
-                    <select
-                      aria-label={`Status for ${u.email}`}
-                      disabled={isSelfMaster}
-                      value={u.status}
-                      onChange={(e) => handleStatusChange(u, e.target.value as UserStatus)}
-                      className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white disabled:opacity-60"
-                    >
-                      <option value="active">active</option>
-                      <option value="pending">pending</option>
-                      <option value="suspended">suspended</option>
-                    </select>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
+  const usersPerPage = 10;
+  const totalUserPages = Math.max(1, Math.ceil(data.users.length / usersPerPage));
+  const pagedUsers = data.users.slice((userPage - 1) * usersPerPage, userPage * usersPerPage);
+
+  return (
+    <div className="space-y-6">
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Admin Operations, Messaging &amp; Integration Overview
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Live visibility into paired HackifyPro QR clients, Meta integration status, AI review drafts, CRM leads, and security telemetry.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={loadAdminMetrics}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Refresh Overview
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="border border-slate-200 rounded-lg p-3.5">
+            <p className="text-slate-500">Connected QR Devices</p>
+            <p className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-1">{connectedDevicesCount}</p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3.5">
+            <p className="text-slate-500">Active Integrations</p>
+            <p className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-1">{activeIntegrationsCount}</p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3.5">
+            <p className="text-slate-500">Pending AI Drafts</p>
+            <p className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-1">{pendingDraftsCount}</p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3.5">
+            <p className="text-slate-500">Customer Leads</p>
+            <p className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-1">{data.leads.length}</p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3.5">
+            <p className="text-slate-500">Follow-up Reminders Due</p>
+            <p className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-1">{dueFollowUpsCount}</p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3.5">
+            <p className="text-slate-500">Failed Operations</p>
+            <p className={`font-mono tabular-nums text-xl font-bold mt-1 ${failedOpsCount > 0 ? 'text-rose-700' : 'text-slate-900'}`}>
+              {failedOpsCount}
+            </p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3.5">
+            <p className="text-slate-500">Security &amp; DNC Events</p>
+            <p className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-1">{securityEventsCount}</p>
+          </div>
+          <div className="border border-slate-200 rounded-lg p-3.5">
+            <p className="text-slate-500">Integration Health</p>
+            <p
+              className={`font-semibold text-sm mt-1.5 ${
+                qrOverview?.emergencyDisabled
+                  ? 'text-rose-700'
+                  : qrOverview?.officialAdapter.configured
+                  ? 'text-emerald-700'
+                  : 'text-amber-700'
+              }`}
+            >
+              {qrOverview?.emergencyDisabled
+                ? 'EMERGENCY STOPPED'
+                : qrOverview?.officialAdapter.configured
+                ? 'HEALTHY · Cloud API'
+                : 'READY · Manual Companion'}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Admin Panel &amp; RBAC User Management ({data.users.length})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Roles are enforced in Firestore security rules, server-side authorization, and UI permissions.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            {msg && <span className="text-xs font-medium text-emerald-700">{msg}</span>}
+            {totalUserPages > 1 && (
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  disabled={userPage <= 1}
+                  onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 border border-slate-200 rounded hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  Prev
+                </button>
+                <span className="font-mono tabular-nums text-slate-600">
+                  {userPage} / {totalUserPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={userPage >= totalUserPages}
+                  onClick={() => setUserPage((p) => Math.min(totalUserPages, p + 1))}
+                  className="px-2.5 py-1 border border-slate-200 rounded hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="py-2.5 px-4 font-semibold">User</th>
+                <th className="py-2.5 px-4 font-semibold">Role</th>
+                <th className="py-2.5 px-4 font-semibold">Account Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {pagedUsers.map((u) => {
+                const isSelfMaster = u.email === 'nbmodapk@gmail.com';
+                return (
+                  <tr key={u.id}>
+                    <td className="py-3 px-4">
+                      <p className="font-medium text-slate-900">{u.displayName}</p>
+                      <p className="text-xs text-slate-500">{u.email}</p>
+                    </td>
+                    <td className="py-3 px-4">
+                      <select
+                        aria-label={`Role for ${u.email}`}
+                        disabled={isSelfMaster}
+                        value={u.role}
+                        onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white disabled:opacity-60"
+                      >
+                        <option value="Master Admin">Master Admin</option>
+                        <option value="Admin">Admin</option>
+                        <option value="Sales Manager">Sales Manager</option>
+                        <option value="Sales Agent">Sales Agent</option>
+                        <option value="Analyst">Analyst</option>
+                      </select>
+                    </td>
+                    <td className="py-3 px-4">
+                      <select
+                        aria-label={`Status for ${u.email}`}
+                        disabled={isSelfMaster}
+                        value={u.status}
+                        onChange={(e) => handleStatusChange(u, e.target.value as UserStatus)}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white disabled:opacity-60"
+                      >
+                        <option value="active">active</option>
+                        <option value="pending">pending</option>
+                        <option value="suspended">suspended</option>
+                      </select>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   );
 };
 
@@ -915,6 +1308,19 @@ export const SecurityCenterView: React.FC<{ data: WorkspaceData; profile?: UserP
   const [reason, setReason] = useState('Customer requested Do Not Contact');
   const [eligibility, setEligibility] = useState<'DO NOT CONTACT' | 'OPTED OUT'>('DO NOT CONTACT');
   const [msg, setMsg] = useState<string | null>(null);
+  const [chatSnapshot, setChatSnapshot] = useState<SelfHostedChatSnapshot | null>(null);
+  const [blockIdentifier, setBlockIdentifier] = useState('');
+  const [blockReason, setBlockReason] = useState('Spam or abuse violation');
+
+  const loadChatSecurity = () => {
+    authedFetch<SelfHostedChatSnapshot>('/api/chat/snapshot')
+      .then(setChatSnapshot)
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadChatSecurity();
+  }, []);
 
   const handleExportAllData = () => {
     const csv = exportLeadsToCsv(data.leads);
@@ -1060,6 +1466,106 @@ export const SecurityCenterView: React.FC<{ data: WorkspaceData; profile?: UserP
           </div>
         )}
       </section>
+
+      {/* Self-Hosted Chat Blocked Users & Abuse Reports */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-base font-semibold text-slate-900">
+              Blocked Self-Hosted Chat Users ({chatSnapshot?.blockedUsers.length ?? 0})
+            </h3>
+            <button
+              type="button"
+              onClick={loadChatSecurity}
+              className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+            >
+              Refresh
+            </button>
+          </div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!blockIdentifier.trim()) return;
+              await authedFetch('/api/chat/block', {
+                method: 'POST',
+                body: JSON.stringify({ identifier: blockIdentifier.trim(), reason: blockReason.trim() }),
+              });
+              setBlockIdentifier('');
+              setMsg('Blocked identifier on self-hosted chat server.');
+              loadChatSecurity();
+            }}
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+          >
+            <input
+              type="text"
+              required
+              placeholder="Device ID, phone, or name..."
+              value={blockIdentifier}
+              onChange={(e) => setBlockIdentifier(e.target.value)}
+              className="px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+            <input
+              type="text"
+              placeholder="Reason..."
+              value={blockReason}
+              onChange={(e) => setBlockReason(e.target.value)}
+              className="px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+            <button
+              type="submit"
+              className="px-3 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 cursor-pointer"
+            >
+              Block Identifier
+            </button>
+          </form>
+          {!chatSnapshot?.blockedUsers.length ? (
+            <p className="text-xs text-slate-500">No blocked self-hosted chat users.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+              {chatSnapshot.blockedUsers.map((b) => (
+                <div key={b.id} className="p-3 flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <p className="font-mono font-semibold text-slate-900">{b.identifier}</p>
+                    <p className="text-slate-500">{b.reason} · by {b.blockedByEmail}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await authedFetch(`/api/chat/block/${encodeURIComponent(b.id)}`, { method: 'DELETE' });
+                      loadChatSecurity();
+                    }}
+                    className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                  >
+                    Unblock
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <h3 className="font-display text-base font-semibold text-slate-900">
+            Self-Hosted Chat Abuse Reports ({chatSnapshot?.reports.length ?? 0})
+          </h3>
+          {!chatSnapshot?.reports.length ? (
+            <p className="text-xs text-slate-500">No abuse or message reports submitted yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg max-h-72 overflow-y-auto">
+              {chatSnapshot.reports.map((r) => (
+                <div key={r.id} className="p-3 space-y-1 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900">{r.reason}</span>
+                    <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">{r.status}</span>
+                  </div>
+                  <p className="text-slate-600 italic">&ldquo;{r.excerpt}&rdquo;</p>
+                  <p className="text-[11px] text-slate-500">Reported by {r.reportedBy}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 };
@@ -1195,33 +1701,65 @@ export const SystemHealthView: React.FC<{ data: WorkspaceData }> = ({ data }) =>
   );
 };
 
-export const AuditLogsView: React.FC<{ data: WorkspaceData }> = ({ data }) => (
-  <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-    <div className="px-6 py-4 border-b border-slate-200">
-      <h2 className="font-display text-base font-semibold text-slate-900">
-        Immutable Audit Logs ({data.auditLogs.length})
-      </h2>
-      <p className="text-xs text-slate-500 mt-0.5">
-        Append-only security and administration log enforced by Firestore rules.
-      </p>
-    </div>
-    {data.auditLogs.length === 0 ? (
-      <p className="p-6 text-sm text-slate-500 text-center">No audit events recorded yet.</p>
-    ) : (
-      <div className="divide-y divide-slate-100">
-        {data.auditLogs.map((l) => (
-          <div key={l.id} className="p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div>
-              <p className="font-semibold text-slate-900">{l.action} · {l.targetCollection}</p>
-              <p className="text-slate-600">{l.details}</p>
-            </div>
-            <span className="text-slate-500">{l.actorEmail} · {l.severity}</span>
+export const AuditLogsView: React.FC<{ data: WorkspaceData }> = ({ data }) => {
+  const [page, setPage] = useState(1);
+  const perPage = 15;
+  const totalPages = Math.max(1, Math.ceil(data.auditLogs.length / perPage));
+  const pagedLogs = data.auditLogs.slice((page - 1) * perPage, page * perPage);
+
+  return (
+    <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-base font-semibold text-slate-900">
+            Immutable Audit Logs ({data.auditLogs.length})
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Append-only security and administration log enforced by Firestore rules.
+          </p>
+        </div>
+        {totalPages > 1 && (
+          <div className="flex items-center gap-2 text-xs">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-2.5 py-1 border border-slate-200 rounded hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            >
+              Prev
+            </button>
+            <span className="font-mono tabular-nums text-slate-600">
+              {page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-2.5 py-1 border border-slate-200 rounded hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            >
+              Next
+            </button>
           </div>
-        ))}
+        )}
       </div>
-    )}
-  </section>
-);
+      {data.auditLogs.length === 0 ? (
+        <p className="p-6 text-sm text-slate-500 text-center">No audit events recorded yet.</p>
+      ) : (
+        <div className="divide-y divide-slate-100">
+          {pagedLogs.map((l) => (
+            <div key={l.id} className="p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <p className="font-semibold text-slate-900">{l.action} · {l.targetCollection}</p>
+                <p className="text-slate-600">{l.details}</p>
+              </div>
+              <span className="text-slate-500">{l.actorEmail} · {l.severity}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+};
 
 export const SettingsView: React.FC<{
   data: WorkspaceData;

@@ -37,6 +37,15 @@ import type {
   UsageMetricRecord,
   UserProfile,
   WebsiteAuditRecord,
+  KapsoConnectionRecord,
+  KapsoContactRecord,
+  KapsoConversationRecord,
+  KapsoMessageRecord,
+  KapsoWebhookEventRecord,
+  KapsoAutomationSettingsRecord,
+  KapsoTemplateRecord,
+  KapsoFollowupRecord,
+  KapsoAuditLogRecord,
 } from '../lib/types';
 
 function toMillis(ts: unknown): number {
@@ -113,6 +122,15 @@ export interface WorkspaceData {
   systemSettings: SystemSettingsRecord[];
   auditLogs: AuditLogRecord[];
   backgroundJobs: BackgroundJobRecord[];
+  whatsappConnections: KapsoConnectionRecord[];
+  whatsappContacts: KapsoContactRecord[];
+  whatsappConversations: KapsoConversationRecord[];
+  whatsappMessages: KapsoMessageRecord[];
+  whatsappWebhookEvents: KapsoWebhookEventRecord[];
+  whatsappAutomationSettings: KapsoAutomationSettingsRecord[];
+  whatsappTemplates: KapsoTemplateRecord[];
+  whatsappFollowups: KapsoFollowupRecord[];
+  whatsappAuditLogs: KapsoAuditLogRecord[];
 }
 
 export function useWorkspaceData(uid: string | null, email: string | null, ready: boolean): WorkspaceData {
@@ -144,6 +162,15 @@ export function useWorkspaceData(uid: string | null, email: string | null, ready
   const [systemSettings, setSystemSettings] = useState<SystemSettingsRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [backgroundJobs, setBackgroundJobs] = useState<BackgroundJobRecord[]>([]);
+  const [whatsappConnections, setWhatsappConnections] = useState<KapsoConnectionRecord[]>([]);
+  const [whatsappContacts, setWhatsappContacts] = useState<KapsoContactRecord[]>([]);
+  const [whatsappConversations, setWhatsappConversations] = useState<KapsoConversationRecord[]>([]);
+  const [whatsappMessages, setWhatsappMessages] = useState<KapsoMessageRecord[]>([]);
+  const [whatsappWebhookEvents, setWhatsappWebhookEvents] = useState<KapsoWebhookEventRecord[]>([]);
+  const [whatsappAutomationSettings, setWhatsappAutomationSettings] = useState<KapsoAutomationSettingsRecord[]>([]);
+  const [whatsappTemplates, setWhatsappTemplates] = useState<KapsoTemplateRecord[]>([]);
+  const [whatsappFollowups, setWhatsappFollowups] = useState<KapsoFollowupRecord[]>([]);
+  const [whatsappAuditLogs, setWhatsappAuditLogs] = useState<KapsoAuditLogRecord[]>([]);
 
   useEffect(() => {
     if (!ready || !uid) {
@@ -184,6 +211,15 @@ export function useWorkspaceData(uid: string | null, email: string | null, ready
       subscribeCollection<SystemSettingsRecord>('systemSettings', uid, isMaster, false, setSystemSettings),
       subscribeCollection<AuditLogRecord>('auditLogs', uid, isMaster, false, setAuditLogs),
       subscribeCollection<BackgroundJobRecord>('backgroundJobs', uid, isMaster, false, setBackgroundJobs),
+      subscribeCollection<KapsoConnectionRecord>('whatsapp_connections', uid, isMaster, false, setWhatsappConnections),
+      subscribeCollection<KapsoContactRecord>('whatsapp_contacts', uid, isMaster, false, setWhatsappContacts),
+      subscribeCollection<KapsoConversationRecord>('whatsapp_conversations', uid, isMaster, false, setWhatsappConversations),
+      subscribeCollection<KapsoMessageRecord>('whatsapp_messages', uid, isMaster, false, setWhatsappMessages),
+      subscribeCollection<KapsoWebhookEventRecord>('whatsapp_webhook_events', uid, isMaster, false, setWhatsappWebhookEvents),
+      subscribeCollection<KapsoAutomationSettingsRecord>('whatsapp_automation_settings', uid, isMaster, false, setWhatsappAutomationSettings),
+      subscribeCollection<KapsoTemplateRecord>('whatsapp_templates', uid, isMaster, false, setWhatsappTemplates),
+      subscribeCollection<KapsoFollowupRecord>('whatsapp_followups', uid, isMaster, false, setWhatsappFollowups),
+      subscribeCollection<KapsoAuditLogRecord>('whatsapp_audit_logs', uid, isMaster, false, setWhatsappAuditLogs),
     ];
 
     return () => {
@@ -220,5 +256,14 @@ export function useWorkspaceData(uid: string | null, email: string | null, ready
     systemSettings,
     auditLogs,
     backgroundJobs,
+    whatsappConnections,
+    whatsappContacts,
+    whatsappConversations,
+    whatsappMessages,
+    whatsappWebhookEvents,
+    whatsappAutomationSettings,
+    whatsappTemplates,
+    whatsappFollowups,
+    whatsappAuditLogs,
   };
 }

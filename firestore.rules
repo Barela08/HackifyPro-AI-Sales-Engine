@@ -629,6 +629,172 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidWhatsAppConnection(data) {
+      return data.keys().hasAll(['ownerId', 'provider', 'connectionStatus', 'webhookStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'provider', 'phoneNumberId', 'displayPhoneNumber', 'verifiedName', 'webhookUrl', 'webhookStatus', 'connectionStatus', 'maskedApiKeyHint', 'lastWebhookAt', 'lastMessageAt', 'lastApiError', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.provider == 'Kapso' &&
+        data.connectionStatus in ['CONNECTED', 'NOT CONFIGURED', 'ERROR', 'RATE LIMITED', 'PERMISSION REQUIRED'] &&
+        data.webhookStatus in ['configured', 'unconfigured', 'error'] &&
+        isOptString(data, 'phoneNumberId', 120) &&
+        isOptString(data, 'displayPhoneNumber', 40) &&
+        isOptString(data, 'verifiedName', 180) &&
+        isOptString(data, 'webhookUrl', 400) &&
+        isOptString(data, 'maskedApiKeyHint', 32) &&
+        isOptString(data, 'lastWebhookAt', 60) &&
+        isOptString(data, 'lastMessageAt', 60) &&
+        isOptString(data, 'lastApiError', 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsAppContact(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'leadSource', 'leadScore', 'leadStatus', 'optedOut', 'blocked', 'consentStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'phone', 'bsuid', 'name', 'businessName', 'leadSource', 'requirements', 'conversationSummary', 'leadScore', 'leadStatus', 'lastInteractionAt', 'nextFollowUpAt', 'optedOut', 'blocked', 'consentStatus', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.leadSource is string && data.leadSource.size() >= 1 && data.leadSource.size() <= 60 &&
+        data.leadScore is number && data.leadScore >= 0 && data.leadScore <= 100 &&
+        data.leadStatus is string && data.leadStatus.size() >= 1 && data.leadStatus.size() <= 60 &&
+        data.optedOut is bool &&
+        data.blocked is bool &&
+        data.consentStatus in ['CUSTOMER_INITIATED', 'OPTED_IN', 'PENDING', 'OPTED_OUT'] &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'bsuid', 160) &&
+        isOptString(data, 'businessName', 180) &&
+        isOptString(data, 'requirements', 1500) &&
+        isOptString(data, 'conversationSummary', 1500) &&
+        isOptString(data, 'lastInteractionAt', 60) &&
+        isOptString(data, 'nextFollowUpAt', 60) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsAppConversation(data) {
+      return data.keys().hasAll(['ownerId', 'contactId', 'contactName', 'mode', 'aiEnabled', 'paused', 'humanTakeover', 'status', 'unreadCount', 'leadScore', 'optedOut', 'blocked', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'contactId', 'phone', 'bsuid', 'contactName', 'businessName', 'mode', 'aiEnabled', 'paused', 'humanTakeover', 'takeoverReason', 'status', 'unreadCount', 'detectedLanguage', 'detectedIntent', 'leadScore', 'leadStatus', 'summary', 'lastMessagePreview', 'lastMessageAt', 'optedOut', 'blocked', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.contactId) &&
+        data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 160 &&
+        data.mode in ['automatic', 'manual', 'hybrid'] &&
+        data.aiEnabled is bool &&
+        data.paused is bool &&
+        data.humanTakeover is bool &&
+        data.status in ['open', 'pending_approval', 'escalated', 'closed'] &&
+        data.unreadCount is number && data.unreadCount >= 0 && data.unreadCount <= 100000 &&
+        data.leadScore is number && data.leadScore >= 0 && data.leadScore <= 100 &&
+        data.optedOut is bool &&
+        data.blocked is bool &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'bsuid', 160) &&
+        isOptString(data, 'businessName', 180) &&
+        isOptString(data, 'takeoverReason', 400) &&
+        isOptString(data, 'detectedLanguage', 60) &&
+        isOptString(data, 'detectedIntent', 160) &&
+        isOptString(data, 'leadStatus', 60) &&
+        isOptString(data, 'summary', 1500) &&
+        isOptString(data, 'lastMessagePreview', 500) &&
+        isOptString(data, 'lastMessageAt', 60) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsAppMessage(data) {
+      return data.keys().hasAll(['ownerId', 'conversationId', 'direction', 'senderType', 'messageType', 'body', 'deliveryStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'conversationId', 'externalMessageId', 'direction', 'senderType', 'messageType', 'body', 'mediaUrl', 'deliveryStatus', 'errorDetails', 'language', 'sentAt', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.conversationId) &&
+        data.direction in ['inbound', 'outbound'] &&
+        data.senderType in ['customer', 'ai', 'owner'] &&
+        data.messageType in ['text', 'image', 'document', 'audio', 'video', 'template', 'interactive', 'unknown'] &&
+        data.body is string && data.body.size() <= 4000 &&
+        data.deliveryStatus in ['received', 'queued', 'sent', 'delivered', 'read', 'failed'] &&
+        isOptString(data, 'externalMessageId', 160) &&
+        isOptString(data, 'mediaUrl', 800) &&
+        isOptString(data, 'errorDetails', 500) &&
+        isOptString(data, 'language', 60) &&
+        isOptString(data, 'sentAt', 60) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsAppWebhookEvent(data) {
+      return data.keys().hasAll(['ownerId', 'eventType', 'signatureValid', 'processingStatus', 'summary', 'receivedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'idempotencyKey', 'eventType', 'externalMessageId', 'signatureValid', 'processingStatus', 'summary', 'error', 'receivedAt', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 120 &&
+        data.signatureValid is bool &&
+        data.processingStatus in ['processed', 'duplicate', 'ignored', 'rejected', 'failed'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 600 &&
+        data.receivedAt is string && data.receivedAt.size() >= 1 && data.receivedAt.size() <= 60 &&
+        isOptString(data, 'idempotencyKey', 160) &&
+        isOptString(data, 'externalMessageId', 160) &&
+        isOptString(data, 'error', 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsAppAutomationSettings(data) {
+      return data.keys().hasAll(['ownerId', 'globalAiEnabled', 'defaultMode', 'emergencyStop', 'requireHumanApproval', 'maxRepliesPerConversation', 'minReplyIntervalSeconds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'globalAiEnabled', 'defaultMode', 'emergencyStop', 'requireHumanApproval', 'aiPersonality', 'maxRepliesPerConversation', 'minReplyIntervalSeconds', 'perCustomerRateLimitPerHour', 'businessHoursEnabled', 'businessHoursSummary', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.globalAiEnabled is bool &&
+        data.defaultMode in ['automatic', 'manual', 'hybrid'] &&
+        data.emergencyStop is bool &&
+        data.requireHumanApproval is bool &&
+        data.maxRepliesPerConversation is number && data.maxRepliesPerConversation >= 1 && data.maxRepliesPerConversation <= 500 &&
+        data.minReplyIntervalSeconds is number && data.minReplyIntervalSeconds >= 0 && data.minReplyIntervalSeconds <= 3600 &&
+        isOptString(data, 'aiPersonality', 60) &&
+        isOptNumber(data, 'perCustomerRateLimitPerHour', 1, 500) &&
+        (!('businessHoursEnabled' in data) || data.businessHoursEnabled is bool) &&
+        isOptString(data, 'businessHoursSummary', 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsAppTemplate(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'category', 'language', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'category', 'language', 'status', 'bodyPreview', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.language is string && data.language.size() >= 1 && data.language.size() <= 40 &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 40 &&
+        isOptString(data, 'bodyPreview', 2000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsAppFollowup(data) {
+      return data.keys().hasAll(['ownerId', 'contactId', 'contactName', 'dueAt', 'reason', 'status', 'requiresTemplate', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'contactId', 'conversationId', 'contactName', 'phone', 'dueAt', 'reason', 'templateName', 'status', 'requiresTemplate', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.contactId) &&
+        data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 160 &&
+        data.dueAt is string && data.dueAt.size() >= 1 && data.dueAt.size() <= 60 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 400 &&
+        data.status in ['scheduled', 'sent', 'blocked_24h', 'cancelled_opt_out', 'completed'] &&
+        data.requiresTemplate is bool &&
+        isOptString(data, 'conversationId', 128) &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'templateName', 140) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsAppAuditLog(data) {
+      return data.keys().hasAll(['ownerId', 'actor', 'action', 'details', 'severity', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'actor', 'action', 'targetId', 'details', 'severity', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.actor is string && data.actor.size() >= 1 && data.actor.size() <= 254 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 1000 &&
+        data.severity in ['info', 'warning', 'critical'] &&
+        isOptString(data, 'targetId', 160) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Collection Match Blocks
 
     match /users/{userId} {
@@ -1040,7 +1206,23 @@ service cloud.firestore {
       allow update: if isValidId(integrationId) && isAdmin() && isValidIntegrationSettings(incoming()) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['tavilyDailyLimit', 'tavilyMonthlyLimit', 'searchConcurrencyLimit', 'researchDailyLimit', 'aiDailyLimit', 'requireExplicitConsentForOutreach', 'scoringWeightNoWebsite', 'scoringWeightOutdatedWebsite', 'scoringWeightMissingEnquiry', 'scoringWeightMissingBooking', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /integrationSettings/{integrationId} {
+      allow get: if isValidId(integrationId) && isActiveStaff();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(integrationId) && isAdmin() && isValidIntegrationSettings(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
+      allow update: if isValidId(integrationId) && isAdmin() && isValidIntegrationSettings(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['tavilyDailyLimit', 'tavilyMonthlyLimit', 'searchConcurrencyLimit', 'researchDailyLimit', 'aiDailyLimit', 'requireExplicitConsentForOutreach', 'scoringWeightNoWebsite', 'scoringWeightOutdatedWebsite', 'scoringWeightMissingEnquiry', 'scoringWeightMissingBooking', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -1122,6 +1304,141 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'errorMessage', 'updatedAt']);
       allow delete: if isValidId(jobId) && isAdmin();
+    }
+
+    match /whatsapp_connections/{connectionId} {
+      allow get: if isValidId(connectionId) && isActiveStaff();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(connectionId) && isAdmin() && isValidWhatsAppConnection(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(connectionId) && isAdmin() && isValidWhatsAppConnection(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['phoneNumberId', 'displayPhoneNumber', 'verifiedName', 'webhookUrl', 'webhookStatus', 'connectionStatus', 'maskedApiKeyHint', 'lastWebhookAt', 'lastMessageAt', 'lastApiError', 'updatedAt']);
+      allow delete: if isValidId(connectionId) && isMasterAdmin();
+    }
+
+    match /whatsapp_contacts/{contactId} {
+      allow get: if isValidId(contactId) && isActiveStaff() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(contactId) && canWriteSales() && isValidWhatsAppContact(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(contactId) && canWriteSales() && isValidWhatsAppContact(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'bsuid', 'name', 'businessName', 'requirements', 'conversationSummary', 'leadScore', 'leadStatus', 'lastInteractionAt', 'nextFollowUpAt', 'optedOut', 'blocked', 'consentStatus', 'updatedAt']);
+      allow delete: if isValidId(contactId) && isAdmin();
+    }
+
+    match /whatsapp_conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && isActiveStaff() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(conversationId) && canWriteSales() && isValidWhatsAppConversation(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(conversationId) && canWriteSales() && isValidWhatsAppConversation(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().contactId == existing().contactId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'bsuid', 'contactName', 'businessName', 'mode', 'aiEnabled', 'paused', 'humanTakeover', 'takeoverReason', 'status', 'unreadCount', 'detectedLanguage', 'detectedIntent', 'leadScore', 'leadStatus', 'summary', 'lastMessagePreview', 'lastMessageAt', 'optedOut', 'blocked', 'updatedAt']);
+      allow delete: if isValidId(conversationId) && isAdmin();
+    }
+
+    match /whatsapp_messages/{messageId} {
+      allow get: if isValidId(messageId) && isActiveStaff() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(messageId) && canWriteSales() && isValidWhatsAppMessage(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(messageId) && canWriteSales() && isValidWhatsAppMessage(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().conversationId == existing().conversationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'errorDetails', 'updatedAt']);
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    match /whatsapp_webhook_events/{eventId} {
+      allow get: if isValidId(eventId) && isAdmin();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(eventId) && isActiveStaff() && isValidWhatsAppWebhookEvent(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /whatsapp_automation_settings/{settingId} {
+      allow get: if isValidId(settingId) && isActiveStaff();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(settingId) && isAdmin() && isValidWhatsAppAutomationSettings(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isAdmin() && isValidWhatsAppAutomationSettings(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['globalAiEnabled', 'defaultMode', 'emergencyStop', 'requireHumanApproval', 'aiPersonality', 'maxRepliesPerConversation', 'minReplyIntervalSeconds', 'perCustomerRateLimitPerHour', 'businessHoursEnabled', 'businessHoursSummary', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /whatsapp_templates/{templateId} {
+      allow get: if isValidId(templateId) && isActiveStaff();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(templateId) && canWriteSales() && isValidWhatsAppTemplate(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(templateId) && canWriteSales() && isValidWhatsAppTemplate(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'category', 'language', 'bodyPreview', 'updatedAt']);
+      allow delete: if isValidId(templateId) && isAdmin();
+    }
+
+    match /whatsapp_followups/{followupId} {
+      allow get: if isValidId(followupId) && isActiveStaff() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(followupId) && canWriteSales() && isValidWhatsAppFollowup(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(followupId) && canWriteSales() && isValidWhatsAppFollowup(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().contactId == existing().contactId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['dueAt', 'reason', 'templateName', 'status', 'requiresTemplate', 'updatedAt']);
+      allow delete: if isValidId(followupId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /whatsapp_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || request.auth.token.email == 'nbmodapk@gmail.com');
+      allow create: if isValidId(logId) && isActiveStaff() && isValidWhatsAppAuditLog(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

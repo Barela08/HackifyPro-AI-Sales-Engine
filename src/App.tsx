@@ -61,6 +61,21 @@ import {
   SystemHealthView,
   UsageAndBillingView,
 } from './components/modules/AdminSystemViews';
+import {
+  MessagingConnectionsView,
+  QrMobilePairingView,
+  WhatsAppCompanionView,
+} from './components/modules/QrMessagingViews';
+import {
+  AiConversationsView,
+  AutomationBuilderView,
+  MessagingOverviewView,
+  SelfHostedInboxView,
+} from './components/modules/SelfHostedMessagingViews';
+import {
+  KapsoSettingsView,
+  KapsoWhatsAppInboxView,
+} from './components/modules/KapsoWhatsAppViews';
 
 function MainApp() {
   const [authLoading, setAuthLoading] = useState(true);
@@ -68,6 +83,8 @@ function MainApp() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const pairToken =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('pairToken') : null;
 
   useEffect(() => {
     testFirestoreConnection();
@@ -141,6 +158,24 @@ function MainApp() {
     }).catch(() => {});
   }, [ready, workspaceData.loading, workspaceData.services, workspaceData.knowledgeDocs]);
 
+  // Keep server-side Admin registry synced when Master Admin loads workspace users
+  useEffect(() => {
+    if (!ready || workspaceData.loading) return;
+    if (liveProfile?.role !== 'Master Admin' && liveProfile?.role !== 'Admin') return;
+    const adminEmails = workspaceData.users
+      .filter((u) => u.role === 'Master Admin' || u.role === 'Admin')
+      .map((u) => u.email);
+    if (!adminEmails.length) return;
+    authedFetch('/api/admin/roles-sync', {
+      method: 'POST',
+      body: JSON.stringify({ adminEmails }),
+    }).catch(() => {});
+  }, [ready, workspaceData.loading, liveProfile?.role, workspaceData.users]);
+
+  if (pairToken) {
+    return <QrMobilePairingView pairToken={pairToken} />;
+  }
+
   const handleSignInGoogle = async () => {
     setAuthError(null);
     try {
@@ -199,12 +234,28 @@ function MainApp() {
         return <CompetitorResearchView data={workspaceData} profile={liveProfile} />;
       case 'ai-sales-brain':
         return <AISalesBrainView data={workspaceData} profile={liveProfile} />;
+      case 'kapso-inbox':
+        return <KapsoWhatsAppInboxView data={workspaceData} profile={liveProfile} onNavigate={setActiveModule} />;
+      case 'kapso-settings':
+        return <KapsoSettingsView data={workspaceData} profile={liveProfile} />;
       case 'whatsapp-copilot':
         return <WhatsAppCopilotView data={workspaceData} profile={liveProfile} />;
+      case 'whatsapp-companion':
+        return <WhatsAppCompanionView data={workspaceData} profile={liveProfile} />;
       case 'whatsapp-outbound':
         return <WhatsAppOutboundView data={workspaceData} profile={liveProfile} />;
       case 'message-queue':
         return <MessageQueueView data={workspaceData} profile={liveProfile} />;
+      case 'messaging-overview':
+        return <MessagingOverviewView data={workspaceData} profile={liveProfile} onNavigate={setActiveModule} />;
+      case 'messaging-connections':
+        return <MessagingConnectionsView data={workspaceData} profile={liveProfile} />;
+      case 'self-hosted-inbox':
+        return <SelfHostedInboxView data={workspaceData} profile={liveProfile} />;
+      case 'ai-conversations':
+        return <AiConversationsView data={workspaceData} profile={liveProfile} />;
+      case 'automation-builder':
+        return <AutomationBuilderView data={workspaceData} profile={liveProfile} />;
       case 'customer-crm':
         return <CustomerCrmView data={workspaceData} profile={liveProfile} />;
       case 'conversation-manager':

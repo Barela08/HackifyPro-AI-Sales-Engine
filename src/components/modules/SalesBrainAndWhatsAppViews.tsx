@@ -43,6 +43,11 @@ import {
   RESPONSE_STYLES,
   SUPPORTED_LANGUAGES,
 } from '../../lib/salesBrain';
+import {
+  buildLeadPitchInput,
+  buildSalespersonPitch,
+  type SalesPitchTone,
+} from '../../lib/salesPitchBuilder';
 import { clampOptString, clampString } from '../../lib/validation';
 import {
   BUSINESS_CATEGORIES,
@@ -50,6 +55,7 @@ import {
   type BulkCampaignBatch,
   type GeneratedMessageRecord,
   type InboxFilterId,
+  type KapsoBulkOutreachBatch,
   type LeadRecord,
   type LeadStatus,
   type UserProfile,
@@ -1718,21 +1724,6 @@ export const WhatsAppCopilotView: React.FC<{
   );
 };
 
-function generatePersonalizedPitch(lead: LeadRecord): string {
-  const service = lead.interestedService || 'custom business website & online enquiry setup';
-  if (lead.websiteStatus === 'NO WEBSITE FOUND') {
-    return `Namaste ${lead.businessName} team, we noticed your ${lead.category.toLowerCase()} business in ${lead.city} doesn't have an official website listed yet. At HackifyPro, we help local businesses capture direct online bookings & enquiries without depending solely on third-party directories. Would you be open to a quick 2-minute overview of our ${service}?`;
-  }
-  if (
-    lead.websiteStatus === 'WEBSITE OUTDATED' ||
-    lead.websiteStatus === 'WEBSITE NEEDS IMPROVEMENT' ||
-    lead.websiteStatus === 'WEBSITE UNAVAILABLE'
-  ) {
-    return `Namaste ${lead.businessName} team, we reviewed your online presence in ${lead.city} and saw an opportunity to modernize your site with mobile-first speed and instant WhatsApp/online enquiry capture (${service}). Would you like HackifyPro to share a quick improvement checklist for your ${lead.category.toLowerCase()} business?`;
-  }
-  return `Namaste ${lead.businessName} team in ${lead.city}, HackifyPro builds tailored digital growth, booking, and WhatsApp automation solutions (${service}) for ${lead.category.toLowerCase()} businesses. Reply if you'd like a brief demo.`;
-}
-
 export const WhatsAppOutboundView: React.FC<{
   data: WorkspaceData;
   profile: UserProfile;
@@ -1748,12 +1739,20 @@ export const WhatsAppOutboundView: React.FC<{
   const [bulkMinScore, setBulkMinScore] = useState('0');
   const [bulkConsentOnly, setBulkConsentOnly] = useState(false);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
-  const [bulkTitle, setBulkTitle] = useState('HackifyPro Priority Website Outreach');
-  const [bulkMode, setBulkMode] = useState<'template' | 'freeform_24h'>('template');
+  const [bulkTitle, setBulkTitle] = useState('HackifyPro Business-Tailored Outreach');
+  const [bulkChannel, setBulkChannel] = useState<'kapso' | 'meta'>('kapso');
+  const [bulkMode, setBulkMode] = useState<'smart' | 'template' | 'freeform_24h'>('smart');
   const [bulkTemplateName, setBulkTemplateName] = useState('');
   const [bulkLangCode, setBulkLangCode] = useState('en');
+  const [bulkPitchLanguage, setBulkPitchLanguage] = useState<string>(
+    profile.preferredLanguage || 'Hinglish (Roman Hindi)'
+  );
+  const [bulkPitchTone, setBulkPitchTone] = useState<SalesPitchTone>('Consultative Salesperson');
   const [draftOverrides, setDraftOverrides] = useState<Record<string, string>>({});
+  const [pitchAngles, setPitchAngles] = useState<Record<string, { angle: string; service: string }>>({});
   const [activeBatch, setActiveBatch] = useState<BulkCampaignBatch | null>(null);
+  const [activeKapsoBatch, setActiveKapsoBatch] = useState<KapsoBulkOutreachBatch | null>(null);
+  const [personalizingBulk, setPersonalizingBulk] = useState(false);
   const [preparingBulk, setPreparingBulk] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
 
@@ -1862,6 +1861,80 @@ export const WhatsAppOutboundView: React.FC<{
     setSelectedLeadIds(eligibleIds);
   };
 
+  const buildLeadSalesPitch = (lead: LeadRecord) => {
+    const business = data.businesses.find((b) => b.id === lead.businessId);
+    const researchReport = data.leadResearchReports.find(
+      (r) => r.leadId === lead.id || (lead.businessId && r.businessId === lead.businessId)
+    );
+    const websiteAudit = data.websiteAudits.find(
+      (a) => (lead.businessId && a.businessId === lead.businessId) || (lead.website && a.url === lead.website)
+    );
+    const input = buildLeadPitchInput({ lead, business, researchReport, websiteAudit });
+    const built = buildSalespersonPitch(input, {
+      language: bulkPitchLanguage,
+      tone: bulkPitchTone,
+    });
+    return { input, built };
+  };
+
+  const handleAiPersonalizeBulk = async () => {
+    const targets = filteredBulkLeads.filter((l) => selectedLeadIds.includes(l.id)).slice(0, 50);
+    if (targets.length === 0) {
+      setError('Select at least 1 lead before clicking 1-Click AI Personalize.');
+      return;
+    }
+    setPersonalizingBulk(true);
+    setError(null);
+    setStatusMsg(null);
+    try {
+      const payloadLeads = targets.map((l) => {
+        const { input } = buildLeadSalesPitch(l);
+        return { id: l.id, ...input };
+      });
+      const res = await authedFetch<{
+        ok: boolean;
+        mode: 'ai' | 'smart_template';
+        notice?: string;
+        results: Array<{
+          id?: string;
+          businessName: string;
+          message: string;
+          businessAngle: string;
+          recommendedService: string;
+        }>;
+      }>('/api/ai/batch-sales-pitch', {
+        method: 'POST',
+        body: JSON.stringify({
+          leads: payloadLeads,
+          language: bulkPitchLanguage,
+          tone: bulkPitchTone,
+          approvedServicesContext: buildServicesContext(data),
+          knowledgeBaseContext: buildKbContext(data),
+        }),
+      });
+      const nextDrafts = { ...draftOverrides };
+      const nextAngles = { ...pitchAngles };
+      res.results.forEach((item, idx) => {
+        const lid = item.id || targets[idx]?.id;
+        if (lid) {
+          nextDrafts[lid] = item.message;
+          nextAngles[lid] = { angle: item.businessAngle, service: item.recommendedService };
+        }
+      });
+      setDraftOverrides(nextDrafts);
+      setPitchAngles(nextAngles);
+      setStatusMsg(
+        res.mode === 'ai'
+          ? `AI tailored ${res.results.length} unique salesperson messages (1 per business).`
+          : res.notice || `Generated ${res.results.length} business-tailored salesperson messages.`
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to generate batch salesperson pitches.');
+    } finally {
+      setPersonalizingBulk(false);
+    }
+  };
+
   const handlePrepareBulkCampaign = async () => {
     const selectedLeads = filteredBulkLeads.filter((l) => selectedLeadIds.includes(l.id));
     if (selectedLeads.length === 0) {
@@ -1872,44 +1945,101 @@ export const WhatsAppOutboundView: React.FC<{
     setError(null);
     setStatusMsg(null);
     try {
-      const payloadLeads = selectedLeads.map((l) => {
-        const suppressed = findSuppressedMatch(
-          { businessName: l.businessName, city: l.city, phone: l.phone, website: l.website },
-          data.suppressionList
-        );
-        const eligibility = suppressed
-          ? suppressed.eligibility
-          : mapPermissionToEligibility(l.permissionStatus, l.contactEligibility);
-        return {
-          leadId: l.id,
-          businessName: l.businessName,
-          phone: l.phone,
-          city: l.city,
-          category: l.category,
-          websiteStatus: l.websiteStatus,
-          eligibility,
-          personalizedMessage: draftOverrides[l.id] ?? generatePersonalizedPitch(l),
-        };
-      });
+      if (bulkChannel === 'kapso') {
+        const kapsoLeads = selectedLeads.map((l) => {
+          const { input, built } = buildLeadSalesPitch(l);
+          const suppressed = findSuppressedMatch(
+            { businessName: l.businessName, city: l.city, phone: l.phone, website: l.website },
+            data.suppressionList
+          );
+          const eligibility = suppressed
+            ? suppressed.eligibility
+            : mapPermissionToEligibility(l.permissionStatus, l.contactEligibility);
+          const angle = pitchAngles[l.id];
+          return {
+            leadId: l.id,
+            businessName: l.businessName,
+            phone: l.phone,
+            category: l.category,
+            city: l.city,
+            area: l.area,
+            website: l.website,
+            websiteStatus: l.websiteStatus,
+            rating: input.rating,
+            userRatingCount: input.userRatingCount,
+            interestedService: l.interestedService,
+            visibleDigitalProblems: input.visibleDigitalProblems,
+            eligibility,
+            personalizedMessage: (draftOverrides[l.id] || '').trim() || built.message,
+            businessAngle: angle?.angle || built.businessAngle,
+            recommendedService: angle?.service || built.recommendedService,
+            templateParams: built.templateParams,
+          };
+        });
 
-      const res = await authedFetch<{ ok: boolean; batch: BulkCampaignBatch }>(
-        '/api/whatsapp/campaigns/bulk-prepare',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            title: bulkTitle,
-            mode: bulkMode,
-            templateName: bulkTemplateName || undefined,
-            languageCode: bulkLangCode || 'en',
-            leads: payloadLeads,
-          }),
-        }
-      );
-      setActiveBatch(res.batch);
-      setStatusMsg(
-        `Campaign prepared: ${res.batch.eligibleCount} eligible, ${res.batch.blockedCount} blocked/ineligible. Review recipients below before starting.`
-      );
-      await loadOutboundData();
+        const res = await authedFetch<{ ok: boolean; batch: KapsoBulkOutreachBatch }>(
+          '/api/kapso/bulk-outreach/prepare',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              title: bulkTitle,
+              dispatchMode: bulkMode,
+              templateName: bulkTemplateName || undefined,
+              languageCode: bulkLangCode || 'en',
+              pitchLanguage: bulkPitchLanguage,
+              pitchTone: bulkPitchTone,
+              leads: kapsoLeads,
+            }),
+          }
+        );
+        setActiveKapsoBatch(res.batch);
+        setActiveBatch(null);
+        setStatusMsg(
+          `Kapso outreach prepared: ${res.batch.eligibleCount} eligible, ${res.batch.blockedCount} blocked/need verification. Review and click Send All via Kapso.`
+        );
+        await loadOutboundData();
+      } else {
+        const payloadLeads = selectedLeads.map((l) => {
+          const { built } = buildLeadSalesPitch(l);
+          const suppressed = findSuppressedMatch(
+            { businessName: l.businessName, city: l.city, phone: l.phone, website: l.website },
+            data.suppressionList
+          );
+          const eligibility = suppressed
+            ? suppressed.eligibility
+            : mapPermissionToEligibility(l.permissionStatus, l.contactEligibility);
+          return {
+            leadId: l.id,
+            businessName: l.businessName,
+            phone: l.phone,
+            city: l.city,
+            category: l.category,
+            websiteStatus: l.websiteStatus,
+            eligibility,
+            personalizedMessage: (draftOverrides[l.id] || '').trim() || built.message,
+          };
+        });
+
+        const res = await authedFetch<{ ok: boolean; batch: BulkCampaignBatch }>(
+          '/api/whatsapp/campaigns/bulk-prepare',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              title: bulkTitle,
+              mode: bulkMode === 'freeform_24h' ? 'freeform_24h' : 'template',
+              templateName: bulkTemplateName || undefined,
+              languageCode: bulkLangCode || 'en',
+              leads: payloadLeads,
+            }),
+          }
+        );
+        setActiveBatch(res.batch);
+        setActiveKapsoBatch(null);
+        setStatusMsg(
+          `Meta campaign prepared: ${res.batch.eligibleCount} eligible, ${res.batch.blockedCount} blocked/ineligible. Review recipients below before starting.`
+        );
+        await loadOutboundData();
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to prepare bulk campaign.');
     } finally {
@@ -1918,17 +2048,26 @@ export const WhatsAppOutboundView: React.FC<{
   };
 
   const handleBulkAction = async (action: 'start' | 'resume' | 'pause' | 'cancel') => {
-    if (!activeBatch) return;
+    if (!activeBatch && !activeKapsoBatch) return;
     setBulkBusy(true);
     setError(null);
     setStatusMsg(null);
     try {
-      const res = await authedFetch<{ ok: boolean; batch: BulkCampaignBatch }>(
-        `/api/whatsapp/campaigns/${encodeURIComponent(activeBatch.id)}/${action}`,
-        { method: 'POST' }
-      );
-      setActiveBatch(res.batch);
-      setStatusMsg(`Campaign "${res.batch.title}" updated -> ${res.batch.status}.`);
+      if (activeKapsoBatch) {
+        const res = await authedFetch<{ ok: boolean; batch: KapsoBulkOutreachBatch }>(
+          `/api/kapso/bulk-outreach/${encodeURIComponent(activeKapsoBatch.id)}/${action}`,
+          { method: 'POST', body: JSON.stringify({}) }
+        );
+        setActiveKapsoBatch(res.batch);
+        setStatusMsg(`Kapso batch "${res.batch.title}" updated -> ${res.batch.status}.`);
+      } else if (activeBatch) {
+        const res = await authedFetch<{ ok: boolean; batch: BulkCampaignBatch }>(
+          `/api/whatsapp/campaigns/${encodeURIComponent(activeBatch.id)}/${action}`,
+          { method: 'POST' }
+        );
+        setActiveBatch(res.batch);
+        setStatusMsg(`Campaign "${res.batch.title}" updated -> ${res.batch.status}.`);
+      }
       await loadOutboundData();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : `Campaign ${action} failed.`);
@@ -1989,18 +2128,29 @@ export const WhatsAppOutboundView: React.FC<{
   const handleGeneratePersonalDraft = async () => {
     setGenerating(true);
     setError(null);
+    const pitchData = selectedLead
+      ? buildLeadSalesPitch(selectedLead)
+      : {
+          input: { businessName: businessName || 'Local Business' },
+          built: buildSalespersonPitch(
+            { businessName: businessName || 'Local Business' },
+            { language: bulkPitchLanguage, tone: bulkPitchTone }
+          ),
+        };
     try {
       const ctx = selectedLead
         ? `${selectedLead.businessName} (${selectedLead.category}, ${selectedLead.city}). Website status: ${
             selectedLead.websiteStatus || 'Uncertain'
-          }. Evidence: ${selectedLead.researchEvidence || 'Public listing'}`
+          }. Angle: ${pitchData.built.businessAngle}. Rating: ${pitchData.input.rating ?? 'N/A'} (${
+            pitchData.input.userRatingCount ?? 0
+          } reviews). Gaps: ${pitchData.input.visibleDigitalProblems || selectedLead.researchEvidence || 'Public listing'}`
         : `${businessName || 'Local SME'} (${phone || 'Business contact'})`;
       const res = await authedFetch<{ reply: string }>('/api/ai/chat', {
         method: 'POST',
         body: JSON.stringify({
           mode: 'draft_opening',
-          language: selectedLead?.preferredLanguage || 'Hinglish (Roman Hindi)',
-          style: 'Friendly',
+          language: selectedLead?.preferredLanguage || bulkPitchLanguage || 'Hinglish (Roman Hindi)',
+          style: 'Consultative',
           stage: RELATIONSHIP_SALES_STAGES[0],
           businessContext: ctx,
           approvedServicesContext: buildServicesContext(data),
@@ -2008,8 +2158,10 @@ export const WhatsAppOutboundView: React.FC<{
         }),
       });
       setMessageBody(res.reply);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to generate personalized draft.');
+    } catch {
+      // Seamless fallback to business-tailored salesperson playbook if AI key isn't configured
+      setMessageBody(pitchData.built.message);
+      setStatusMsg('Generated business-tailored salesperson pitch using HackifyPro industry playbook.');
     } finally {
       setGenerating(false);
     }
@@ -2162,7 +2314,7 @@ export const WhatsAppOutboundView: React.FC<{
         </div>
 
         {/* Batch Configuration */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
           <div>
             <label className="block font-medium text-slate-700 mb-1">Campaign Title</label>
             <input
@@ -2173,53 +2325,91 @@ export const WhatsAppOutboundView: React.FC<{
             />
           </div>
           <div>
-            <label className="block font-medium text-slate-700 mb-1">Dispatch Mode</label>
+            <label className="block font-medium text-slate-700 mb-1">Channel</label>
             <select
-              value={bulkMode}
-              onChange={(e) => setBulkMode(e.target.value as 'template' | 'freeform_24h')}
+              value={bulkChannel}
+              onChange={(e) => setBulkChannel(e.target.value as 'kapso' | 'meta')}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
             >
-              <option value="template">Approved Meta Template (Business-Initiated)</option>
-              <option value="freeform_24h">Free-form Text (Within 24h Customer Window Only)</option>
+              <option value="kapso">Kapso WhatsApp AI API</option>
+              <option value="meta">Official Meta Cloud API</option>
             </select>
           </div>
           <div>
-            <label className="block font-medium text-slate-700 mb-1">Meta Template Name</label>
-            {templates.length > 0 ? (
-              <select
-                value={bulkTemplateName}
-                onChange={(e) => {
-                  setBulkTemplateName(e.target.value);
-                  const found = templates.find((t) => t.name === e.target.value);
-                  if (found) setBulkLangCode(found.language);
-                }}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="">-- Select Meta Template --</option>
-                {templates.map((t) => (
-                  <option key={`${t.name}_${t.language}`} value={t.name}>
-                    {t.name} ({t.language} · {t.status})
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                type="text"
-                value={bulkTemplateName}
-                onChange={(e) => setBulkTemplateName(e.target.value)}
-                placeholder="e.g. hackifypro_intro_v1"
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-              />
-            )}
+            <label className="block font-medium text-slate-700 mb-1">Salesperson Language</label>
+            <select
+              value={bulkPitchLanguage}
+              onChange={(e) => setBulkPitchLanguage(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
-            <label className="block font-medium text-slate-700 mb-1">Language Code</label>
-            <input
-              type="text"
-              value={bulkLangCode}
-              onChange={(e) => setBulkLangCode(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
-            />
+            <label className="block font-medium text-slate-700 mb-1">Salesperson Tone</label>
+            <select
+              value={bulkPitchTone}
+              onChange={(e) => setBulkPitchTone(e.target.value as SalesPitchTone)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="Consultative Salesperson">Consultative Salesperson</option>
+              <option value="Friendly Advisor">Friendly Advisor</option>
+              <option value="Direct Value Pitch">Direct Value Pitch</option>
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium text-slate-700 mb-1">Dispatch Mode</label>
+            <select
+              value={bulkMode}
+              onChange={(e) => setBulkMode(e.target.value as 'smart' | 'template' | 'freeform_24h')}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="smart">Smart (24h Free-form / Template outside)</option>
+              <option value="template">Approved Template (Business-Initiated)</option>
+              <option value="freeform_24h">Free-form Text (Within 24h Window Only)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium text-slate-700 mb-1">Template Name &amp; Lang</label>
+            <div className="flex gap-1.5">
+              {templates.length > 0 ? (
+                <select
+                  value={bulkTemplateName}
+                  onChange={(e) => {
+                    setBulkTemplateName(e.target.value);
+                    const found = templates.find((t) => t.name === e.target.value);
+                    if (found) setBulkLangCode(found.language);
+                  }}
+                  className="flex-1 min-w-0 px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="">-- Select Template --</option>
+                  {templates.map((t) => (
+                    <option key={`${t.name}_${t.language}`} value={t.name}>
+                      {t.name} ({t.language})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={bulkTemplateName}
+                  onChange={(e) => setBulkTemplateName(e.target.value)}
+                  placeholder="hackifypro_intro_v1"
+                  className="flex-1 min-w-0 px-2.5 py-2 border border-slate-300 rounded-lg"
+                />
+              )}
+              <input
+                type="text"
+                value={bulkLangCode}
+                onChange={(e) => setBulkLangCode(e.target.value)}
+                aria-label="Template language code"
+                className="w-14 px-2 py-2 border border-slate-300 rounded-lg font-mono text-center"
+              />
+            </div>
           </div>
         </div>
 
@@ -2243,15 +2433,26 @@ export const WhatsAppOutboundView: React.FC<{
             </button>
           </div>
 
-          <button
-            type="button"
-            disabled={preparingBulk || selectedLeadIds.length === 0}
-            onClick={() => void handlePrepareBulkCampaign()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold uppercase tracking-wide text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-          >
-            <Filter className="w-3.5 h-3.5" />
-            {preparingBulk ? 'Preparing...' : `PREPARE CAMPAIGN (${selectedLeadIds.length})`}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={personalizingBulk || selectedLeadIds.length === 0}
+              onClick={() => void handleAiPersonalizeBulk()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {personalizingBulk ? 'Personalizing...' : `1-CLICK AI PERSONALIZE (${selectedLeadIds.length})`}
+            </button>
+            <button
+              type="button"
+              disabled={preparingBulk || selectedLeadIds.length === 0}
+              onClick={() => void handlePrepareBulkCampaign()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold uppercase tracking-wide text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+            >
+              <Filter className="w-3.5 h-3.5" />
+              {preparingBulk ? 'Preparing...' : `PREPARE CAMPAIGN (${selectedLeadIds.length})`}
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto border border-slate-200 rounded-lg max-h-[300px] overflow-y-auto">
@@ -2331,28 +2532,117 @@ export const WhatsAppOutboundView: React.FC<{
         </div>
 
         {/* Editable Draft Overrides for Selected Leads */}
-        {selectedLeadIds.length > 0 && !activeBatch && (
+        {selectedLeadIds.length > 0 && !activeBatch && !activeKapsoBatch && (
           <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
             <p className="font-semibold text-slate-800">
-              AI-Personalized Message Preview ({selectedLeadIds.length} selected — editable before PREPARE CAMPAIGN)
+              Business-Tailored Salesperson Preview ({selectedLeadIds.length} selected — customized per business, editable before PREPARE CAMPAIGN)
             </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[220px] overflow-y-auto">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[260px] overflow-y-auto">
               {filteredBulkLeads
                 .filter((l) => selectedLeadIds.includes(l.id))
                 .slice(0, 12)
-                .map((l) => (
-                  <div key={l.id} className="bg-white border border-slate-200 rounded-lg p-2.5 space-y-1">
-                    <span className="font-semibold text-slate-900">{l.businessName}</span>
-                    <textarea
-                      rows={2}
-                      value={draftOverrides[l.id] ?? generatePersonalizedPitch(l)}
-                      onChange={(e) =>
-                        setDraftOverrides((prev) => ({ ...prev, [l.id]: e.target.value }))
-                      }
-                      className="w-full px-2 py-1 text-xs border border-slate-300 rounded"
-                    />
+                .map((l) => {
+                  const { built } = buildLeadSalesPitch(l);
+                  const angle = pitchAngles[l.id]?.angle || built.businessAngle;
+                  return (
+                    <div key={l.id} className="bg-white border border-slate-200 rounded-lg p-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 truncate">{l.businessName}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 bg-indigo-50 text-indigo-700 rounded truncate max-w-[160px]">
+                          {l.category}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate">{angle}</p>
+                      <textarea
+                        rows={3}
+                        value={draftOverrides[l.id] ?? built.message}
+                        onChange={(e) =>
+                          setDraftOverrides((prev) => ({ ...prev, [l.id]: e.target.value }))
+                        }
+                        className="w-full px-2 py-1 text-xs border border-slate-300 rounded"
+                      />
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
+        {/* Prepared Kapso Batch Preview & Execution */}
+        {activeKapsoBatch && (
+          <div className="border border-emerald-200 bg-emerald-50/30 rounded-xl p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Prepared Kapso Sales Batch: {activeKapsoBatch.title} ({activeKapsoBatch.status})
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Selected: <strong className="font-mono">{activeKapsoBatch.totalSelected}</strong> · Eligible:{' '}
+                  <strong className="font-mono text-emerald-700">{activeKapsoBatch.eligibleCount}</strong> · Blocked:{' '}
+                  <strong className="font-mono text-amber-800">{activeKapsoBatch.blockedCount}</strong> · Sent:{' '}
+                  <strong className="font-mono text-indigo-700">{activeKapsoBatch.sentCount}</strong> · Failed:{' '}
+                  <strong className="font-mono text-rose-700">{activeKapsoBatch.failedCount}</strong>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {(activeKapsoBatch.status === 'Prepared' || activeKapsoBatch.status === 'Paused') && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy || activeKapsoBatch.eligibleCount === 0}
+                    onClick={() =>
+                      void handleBulkAction(activeKapsoBatch.status === 'Paused' ? 'resume' : 'start')
+                    }
+                    className="inline-flex items-center gap-1 px-3.5 py-2 font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <PlayCircle className="w-3.5 h-3.5" />
+                    {activeKapsoBatch.status === 'Paused' ? 'Resume Kapso Send' : 'Send All via Kapso'}
+                  </button>
+                )}
+                {activeKapsoBatch.status === 'Running' && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => void handleBulkAction('pause')}
+                    className="inline-flex items-center gap-1 px-3 py-2 font-semibold text-amber-900 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 cursor-pointer"
+                  >
+                    <PauseCircle className="w-3.5 h-3.5" />
+                    Pause
+                  </button>
+                )}
+                {activeKapsoBatch.status !== 'Cancelled' && activeKapsoBatch.status !== 'Completed' && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => void handleBulkAction('cancel')}
+                    className="inline-flex items-center gap-1 px-3 py-2 font-semibold text-rose-700 bg-white border border-rose-300 rounded-lg hover:bg-rose-50 cursor-pointer"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs max-h-[260px] overflow-y-auto">
+              {activeKapsoBatch.recipients.map((r, idx) => (
+                <div
+                  key={`${r.phone}_${idx}`}
+                  className={`p-2.5 rounded-lg border bg-white space-y-1 ${
+                    r.eligible ? 'border-emerald-200' : 'border-amber-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-semibold text-slate-900">
+                    <span>
+                      {r.businessName} ({r.phone || 'No phone'})
+                    </span>
+                    <span className="font-mono text-[11px] text-indigo-700">{r.status}</span>
                   </div>
-                ))}
+                  <p className="text-[11px] text-indigo-700">{r.businessAngle}</p>
+                  <p className="text-slate-600">{r.personalizedMessage}</p>
+                  {r.blockedReason && <p className="text-rose-700">{r.blockedReason}</p>}
+                  {r.errorMessage && <p className="text-rose-700">{r.errorMessage}</p>}
+                </div>
+              ))}
             </div>
           </div>
         )}

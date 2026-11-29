@@ -674,6 +674,199 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "jobType", "targetLabel", "status", "createdAt", "updatedAt"]
+    },
+    "WhatsAppConnection": {
+      "title": "WhatsAppConnection",
+      "description": "Non-secret Kapso WhatsApp Business connection status and webhook metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provider": { "type": "string", "enum": ["Kapso"] },
+        "phoneNumberId": { "type": "string", "maxLength": 120 },
+        "displayPhoneNumber": { "type": "string", "maxLength": 40 },
+        "verifiedName": { "type": "string", "maxLength": 180 },
+        "webhookUrl": { "type": "string", "maxLength": 400 },
+        "webhookStatus": { "type": "string", "enum": ["configured", "unconfigured", "error"] },
+        "connectionStatus": { "type": "string", "enum": ["CONNECTED", "NOT CONFIGURED", "ERROR", "RATE LIMITED", "PERMISSION REQUIRED"] },
+        "maskedApiKeyHint": { "type": "string", "maxLength": 32 },
+        "lastWebhookAt": { "type": "string", "maxLength": 60 },
+        "lastMessageAt": { "type": "string", "maxLength": 60 },
+        "lastApiError": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "provider", "connectionStatus", "webhookStatus", "createdAt", "updatedAt"]
+    },
+    "WhatsAppContact": {
+      "title": "WhatsAppContact",
+      "description": "Deduplicated Kapso WhatsApp customer CRM contact with consent and qualification status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "bsuid": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "businessName": { "type": "string", "maxLength": 180 },
+        "leadSource": { "type": "string", "maxLength": 60 },
+        "requirements": { "type": "string", "maxLength": 1500 },
+        "conversationSummary": { "type": "string", "maxLength": 1500 },
+        "leadScore": { "type": "number" },
+        "leadStatus": { "type": "string", "maxLength": 60 },
+        "lastInteractionAt": { "type": "string", "maxLength": 60 },
+        "nextFollowUpAt": { "type": "string", "maxLength": 60 },
+        "optedOut": { "type": "boolean" },
+        "blocked": { "type": "boolean" },
+        "consentStatus": { "type": "string", "enum": ["CUSTOMER_INITIATED", "OPTED_IN", "PENDING", "OPTED_OUT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "leadSource", "leadScore", "leadStatus", "optedOut", "blocked", "consentStatus", "createdAt", "updatedAt"]
+    },
+    "WhatsAppConversation": {
+      "title": "WhatsAppConversation",
+      "description": "Kapso WhatsApp conversation thread state, automation mode, and AI takeover controls.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "contactId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "bsuid": { "type": "string", "maxLength": 160 },
+        "contactName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "businessName": { "type": "string", "maxLength": 180 },
+        "mode": { "type": "string", "enum": ["automatic", "manual", "hybrid"] },
+        "aiEnabled": { "type": "boolean" },
+        "paused": { "type": "boolean" },
+        "humanTakeover": { "type": "boolean" },
+        "takeoverReason": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["open", "pending_approval", "escalated", "closed"] },
+        "unreadCount": { "type": "number" },
+        "detectedLanguage": { "type": "string", "maxLength": 60 },
+        "detectedIntent": { "type": "string", "maxLength": 160 },
+        "leadScore": { "type": "number" },
+        "leadStatus": { "type": "string", "maxLength": 60 },
+        "summary": { "type": "string", "maxLength": 1500 },
+        "lastMessagePreview": { "type": "string", "maxLength": 500 },
+        "lastMessageAt": { "type": "string", "maxLength": 60 },
+        "optedOut": { "type": "boolean" },
+        "blocked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "contactId", "contactName", "mode", "aiEnabled", "paused", "humanTakeover", "status", "unreadCount", "leadScore", "optedOut", "blocked", "createdAt", "updatedAt"]
+    },
+    "WhatsAppMessage": {
+      "title": "WhatsAppMessage",
+      "description": "Individual Kapso WhatsApp message with direction, media metadata, and delivery/read status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "externalMessageId": { "type": "string", "maxLength": 160 },
+        "direction": { "type": "string", "enum": ["inbound", "outbound"] },
+        "senderType": { "type": "string", "enum": ["customer", "ai", "owner"] },
+        "messageType": { "type": "string", "enum": ["text", "image", "document", "audio", "video", "template", "interactive", "unknown"] },
+        "body": { "type": "string", "maxLength": 4000 },
+        "mediaUrl": { "type": "string", "maxLength": 800 },
+        "deliveryStatus": { "type": "string", "enum": ["received", "queued", "sent", "delivered", "read", "failed"] },
+        "errorDetails": { "type": "string", "maxLength": 500 },
+        "language": { "type": "string", "maxLength": 60 },
+        "sentAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "conversationId", "direction", "senderType", "messageType", "body", "deliveryStatus", "createdAt", "updatedAt"]
+    },
+    "WhatsAppWebhookEvent": {
+      "title": "WhatsAppWebhookEvent",
+      "description": "Immutable Kapso webhook processing and idempotency log.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 160 },
+        "eventType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "externalMessageId": { "type": "string", "maxLength": 160 },
+        "signatureValid": { "type": "boolean" },
+        "processingStatus": { "type": "string", "enum": ["processed", "duplicate", "ignored", "rejected", "failed"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "error": { "type": "string", "maxLength": 500 },
+        "receivedAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "eventType", "signatureValid", "processingStatus", "summary", "receivedAt", "createdAt", "updatedAt"]
+    },
+    "WhatsAppAutomationSettings": {
+      "title": "WhatsAppAutomationSettings",
+      "description": "Admin-managed Kapso WhatsApp automation defaults, rate limits, business hours, and emergency stop state.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "globalAiEnabled": { "type": "boolean" },
+        "defaultMode": { "type": "string", "enum": ["automatic", "manual", "hybrid"] },
+        "emergencyStop": { "type": "boolean" },
+        "requireHumanApproval": { "type": "boolean" },
+        "aiPersonality": { "type": "string", "maxLength": 60 },
+        "maxRepliesPerConversation": { "type": "number" },
+        "minReplyIntervalSeconds": { "type": "number" },
+        "perCustomerRateLimitPerHour": { "type": "number" },
+        "businessHoursEnabled": { "type": "boolean" },
+        "businessHoursSummary": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "globalAiEnabled", "defaultMode", "emergencyStop", "requireHumanApproval", "maxRepliesPerConversation", "minReplyIntervalSeconds", "createdAt", "updatedAt"]
+    },
+    "WhatsAppTemplate": {
+      "title": "WhatsAppTemplate",
+      "description": "Approved Meta/Kapso WhatsApp message template metadata for outside-24h outreach.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 60 },
+        "language": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "maxLength": 40 },
+        "bodyPreview": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "category", "language", "status", "createdAt", "updatedAt"]
+    },
+    "WhatsAppFollowup": {
+      "title": "WhatsAppFollowup",
+      "description": "Consent-verified Kapso WhatsApp follow-up reminder respecting 24h window and opt-outs.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "contactId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "contactName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "dueAt": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "templateName": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["scheduled", "sent", "blocked_24h", "cancelled_opt_out", "completed"] },
+        "requiresTemplate": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "contactId", "contactName", "dueAt", "reason", "status", "requiresTemplate", "createdAt", "updatedAt"]
+    },
+    "WhatsAppAuditLog": {
+      "title": "WhatsAppAuditLog",
+      "description": "Immutable Kapso WhatsApp automation and admin control audit trail.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actor": { "type": "string", "minLength": 1, "maxLength": 254 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetId": { "type": "string", "maxLength": 160 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "actor", "action", "details", "severity", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -703,12 +896,22 @@
     "/serviceCatalogue/{serviceId}": { "schema": { "$ref": "#/entities/ServiceCatalogueItem" }, "description": "HackifyPro service catalogue." },
     "/knowledgeDocuments/{docId}": { "schema": { "$ref": "#/entities/KnowledgeDocument" }, "description": "Knowledge base documents." },
     "/aiConfigurations/{configId}": { "schema": { "$ref": "#/entities/AIConfiguration" }, "description": "Non-secret AI provider configuration." },
-    "/integrations/{integrationId}": { "schema": { "$ref": "#/entities/IntegrationSettings" }, "description": "Non-secret integration limits and scoring weights." },
+    "/integrations/{integrationId}": { "schema": { "$ref": "#/entities/IntegrationSettings" }, "description": "Legacy alias for non-secret integration limits and scoring weights." },
+    "/integrationSettings/{integrationId}": { "schema": { "$ref": "#/entities/IntegrationSettings" }, "description": "Non-secret integration limits and scoring weights." },
     "/aiUsage/{usageId}": { "schema": { "$ref": "#/entities/AIUsageRecord" }, "description": "AI invocation usage tracking." },
     "/usageMetrics/{metricId}": { "schema": { "$ref": "#/entities/UsageMetricRecord" }, "description": "Tavily, verification, discovery, and AI usage metrics." },
     "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Real system and sales notifications." },
     "/systemSettings/{settingId}": { "schema": { "$ref": "#/entities/SystemSettings" }, "description": "Workspace privacy and compliance settings." },
     "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable operational audit logs." },
-    "/backgroundJobs/{jobId}": { "schema": { "$ref": "#/entities/BackgroundJob" }, "description": "Background queue jobs." }
+    "/backgroundJobs/{jobId}": { "schema": { "$ref": "#/entities/BackgroundJob" }, "description": "Background queue jobs." },
+    "/whatsapp_connections/{connectionId}": { "schema": { "$ref": "#/entities/WhatsAppConnection" }, "description": "Kapso WhatsApp Business connection status and webhook metadata (non-secret)." },
+    "/whatsapp_contacts/{contactId}": { "schema": { "$ref": "#/entities/WhatsAppContact" }, "description": "Deduplicated Kapso WhatsApp customer CRM profiles." },
+    "/whatsapp_conversations/{conversationId}": { "schema": { "$ref": "#/entities/WhatsAppConversation" }, "description": "Kapso WhatsApp conversations, modes, and AI takeover state." },
+    "/whatsapp_messages/{messageId}": { "schema": { "$ref": "#/entities/WhatsAppMessage" }, "description": "Kapso WhatsApp inbound and outbound messages with delivery statuses." },
+    "/whatsapp_webhook_events/{eventId}": { "schema": { "$ref": "#/entities/WhatsAppWebhookEvent" }, "description": "Immutable Kapso webhook processing and idempotency log." },
+    "/whatsapp_automation_settings/{settingId}": { "schema": { "$ref": "#/entities/WhatsAppAutomationSettings" }, "description": "Kapso automation settings, limits, and emergency stop state." },
+    "/whatsapp_templates/{templateId}": { "schema": { "$ref": "#/entities/WhatsAppTemplate" }, "description": "Approved Kapso WhatsApp templates." },
+    "/whatsapp_followups/{followupId}": { "schema": { "$ref": "#/entities/WhatsAppFollowup" }, "description": "Consent-compliant WhatsApp follow-up tasks." },
+    "/whatsapp_audit_logs/{logId}": { "schema": { "$ref": "#/entities/WhatsAppAuditLog" }, "description": "Immutable Kapso WhatsApp audit trail." }
   }
 }

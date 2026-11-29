@@ -10,6 +10,7 @@ export async function authedFetch<T = unknown>(url: string, options: RequestInit
     ...options,
     headers: {
       'Content-Type': 'application/json',
+      'X-Requested-With': 'HackifyPro-Client',
       Authorization: `Bearer ${token}`,
       ...(options.headers || {}),
     },

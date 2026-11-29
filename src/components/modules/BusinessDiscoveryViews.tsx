@@ -27,6 +27,7 @@ import {
   sortLeadsWebsiteFirst,
 } from '../../lib/scoring';
 import { exportBusinessesToCsv, parseBusinessesCsv } from '../../lib/csv';
+import { buildLeadPitchInput, buildSalespersonPitch } from '../../lib/salesPitchBuilder';
 import { clampOptString, clampString } from '../../lib/validation';
 import {
   BUSINESS_CATEGORIES,
@@ -1305,8 +1306,9 @@ export const SearchResultsView: React.FC<{
       });
 
       let completed = 0;
-      let failed = 0;
+      let fallbackCount = 0;
       let blocked = 0;
+      const targetLanguage = profile.preferredLanguage || 'Hinglish (Roman Hindi)';
       const servicesCtx = data.services
         .filter((s) => s.available)
         .map((s) => `${s.name}: From INR ${s.startingPriceInr}`)
@@ -1315,6 +1317,12 @@ export const SearchResultsView: React.FC<{
 
       for (const biz of selectedBusinesses) {
         const linkedLead = data.leads.find((l) => l.businessId === biz.id);
+        const researchReport = data.leadResearchReports.find(
+          (r) => r.businessId === biz.id || (linkedLead && r.leadId === linkedLead.id)
+        );
+        const websiteAudit = data.websiteAudits.find(
+          (a) => a.businessId === biz.id || (biz.website && a.url === biz.website)
+        );
         const suppressed = findSuppressedMatch(biz, data.suppressionList);
         const eligibility = suppressed
           ? suppressed.eligibility
@@ -1325,56 +1333,79 @@ export const SearchResultsView: React.FC<{
           continue;
         }
 
+        const pitchInput = buildLeadPitchInput({
+          lead: linkedLead,
+          business: biz,
+          researchReport,
+          websiteAudit,
+        });
+        const smartPitch = buildSalespersonPitch(pitchInput, {
+          language: targetLanguage,
+          tone: 'Consultative Salesperson',
+        });
+
+        let finalMessage = smartPitch.message;
         try {
           const aiRes = await authedFetch<{ reply: string }>('/api/ai/chat', {
             method: 'POST',
             body: JSON.stringify({
               mode: 'draft_opening',
-              language: profile.preferredLanguage || 'Hinglish (Roman Hindi)',
-              style: 'Friendly',
+              language: targetLanguage,
+              style: 'Consultative',
               stage: 'Stage 1: Friendly Introduction',
-              businessContext: `${biz.businessName} (${biz.category}, ${biz.city}, ${biz.state}). Website status: ${
-                biz.websiteStatus || 'WEBSITE STATUS UNCERTAIN'
-              }. Website URL: ${biz.website || 'None'}.`,
+              businessContext: `${biz.businessName} (${biz.category}, ${
+                [biz.area, biz.city, biz.state].filter(Boolean).join(', ')
+              }). Website status: ${biz.websiteStatus || 'WEBSITE STATUS UNCERTAIN'}. Website URL: ${
+                biz.website || 'None'
+              }. Rating: ${biz.rating ?? 'N/A'} (${biz.userRatingCount ?? 0} reviews). Recommended HackifyPro angle: ${
+                smartPitch.businessAngle
+              }. Research/Audit gaps: ${
+                pitchInput.visibleDigitalProblems || pitchInput.auditSummary || pitchInput.researchEvidence || 'Standard public listing'
+              }.`,
               approvedServicesContext: servicesCtx,
               knowledgeBaseContext: kbCtx,
             }),
           });
-
-          await createRecord('generatedMessages', {
-            ownerId: profile.uid,
-            jobId,
-            leadId: linkedLead?.id || biz.id,
-            businessName: biz.businessName,
-            city: biz.city,
-            category: biz.category,
-            phone: biz.phone || '',
-            websiteStatus: biz.websiteStatus || 'WEBSITE STATUS UNCERTAIN',
-            contactEligibility: eligibility,
-            language: profile.preferredLanguage || 'Hinglish (Roman Hindi)',
-            stage: 'Stage 1: Friendly Introduction',
-            message: clampString(aiRes.reply, 3000),
-            reviewStatus: 'Pending Review',
-          });
-
-          if (linkedLead) {
-            await updateRecord('leads', linkedLead.id, { status: 'Message Prepared' });
+          if (aiRes.reply?.trim()) {
+            finalMessage = aiRes.reply.trim();
           }
-          completed++;
         } catch {
-          failed++;
+          fallbackCount++;
         }
+
+        await createRecord('generatedMessages', {
+          ownerId: profile.uid,
+          jobId,
+          leadId: linkedLead?.id || biz.id,
+          businessName: biz.businessName,
+          city: biz.city,
+          category: biz.category,
+          phone: biz.phone || '',
+          websiteStatus: biz.websiteStatus || 'WEBSITE STATUS UNCERTAIN',
+          contactEligibility: eligibility,
+          language: targetLanguage,
+          stage: 'Stage 1: Friendly Introduction',
+          message: clampString(finalMessage, 3000),
+          reviewStatus: 'Pending Review',
+        });
+
+        if (linkedLead) {
+          await updateRecord('leads', linkedLead.id, { status: 'Message Prepared' });
+        }
+        completed++;
       }
 
       await updateRecord('messagePreparationJobs', jobId, {
         status: 'Completed',
         completedCount: completed,
-        failedCount: failed,
+        failedCount: 0,
       });
 
       setSelectedBizIds([]);
       setStatusMsg(
-        `Prepared ${completed} WhatsApp draft(s) in Message Review Queue (${blocked} opted-out skipped, ${failed} failed).`
+        `Prepared ${completed} business-tailored salesperson draft(s) in Message Review Queue (${blocked} opted-out skipped${
+          fallbackCount > 0 ? `, ${fallbackCount} generated via smart salesperson playbook` : ''
+        }).`
       );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Bulk message preparation failed.');

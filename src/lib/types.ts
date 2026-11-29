@@ -146,6 +146,10 @@ export const INDIAN_STATES = [
 
 export type ModuleId =
   | 'dashboard'
+  | 'messaging-overview'
+  | 'self-hosted-inbox'
+  | 'ai-conversations'
+  | 'automation-builder'
   | 'business-finder'
   | 'search-results'
   | 'business-research'
@@ -154,8 +158,12 @@ export type ModuleId =
   | 'competitor-research'
   | 'ai-sales-brain'
   | 'whatsapp-copilot'
+  | 'whatsapp-companion'
   | 'whatsapp-outbound'
+  | 'kapso-inbox'
+  | 'kapso-settings'
   | 'message-queue'
+  | 'messaging-connections'
   | 'customer-crm'
   | 'conversation-manager'
   | 'followup-manager'
@@ -911,5 +919,535 @@ export interface WhatsAppWorkspaceSnapshot {
   outboundCampaigns: WhatsAppOutboundCampaign[];
   bulkCampaigns: BulkCampaignBatch[];
 }
+
+export type QrDeviceStatus = 'connected' | 'disconnected' | 'revoked';
+
+export interface QrPairedDevice {
+  id: string;
+  deviceName: string;
+  clientPlatform: string;
+  serviceBinding: 'HackifyPro Self-Hosted Messaging Client';
+  pairedByEmail: string;
+  status: QrDeviceStatus;
+  pairedAt: string;
+  lastSeenAt: string;
+  tokenExpiresAt?: string;
+  tokenRotatedAt?: string;
+  tokenVersion?: number;
+  revokedAt?: string;
+  revokedByEmail?: string;
+}
+
+export interface QrSecurityEvent {
+  id: string;
+  timestamp: string;
+  eventType:
+    | 'pair_token_issued'
+    | 'device_paired'
+    | 'pair_rejected'
+    | 'device_disconnected'
+    | 'device_revoked'
+    | 'device_removed'
+    | 'device_token_rotated'
+    | 'emergency_disable_toggled'
+    | 'unauthorized_access_blocked'
+    | 'rate_limit_triggered'
+    | 'abuse_reported';
+  actorEmail: string;
+  deviceId?: string;
+  summary: string;
+  severity: 'info' | 'warning' | 'critical';
+}
+
+export interface QrMessagingOverview {
+  serviceName: 'HackifyPro Self-Hosted Messaging Client';
+  emergencyDisabled: boolean;
+  activeConnectedDevicesCount: number;
+  activePairingTokensCount: number;
+  devices: QrPairedDevice[];
+  securityEvents: QrSecurityEvent[];
+  officialAdapter: {
+    configured: boolean;
+    sendEnabled: boolean;
+    webhookPath: string;
+    missingVars: string[];
+  };
+}
+
+export interface ParsedWhatsAppTurn {
+  speaker: 'Customer' | 'Agent' | 'Unknown';
+  timestamp?: string;
+  text: string;
+}
+
+export type ChatDeliveryStatus = 'sent' | 'delivered' | 'read';
+
+export interface ChatAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
+  uploadedAt: string;
+  uploadedBy: string;
+}
+
+export interface SelfHostedMessage {
+  id: string;
+  conversationId: string;
+  clientMessageId?: string;
+  senderType: 'customer' | 'agent' | 'ai';
+  senderName: string;
+  deviceId?: string;
+  body: string;
+  attachments: ChatAttachment[];
+  status: ChatDeliveryStatus;
+  deliveredAt?: string;
+  readAt?: string;
+  deleted?: boolean;
+  deletedAt?: string;
+  deletedBy?: string;
+  reported?: boolean;
+  reportReason?: string;
+  language?: string;
+  intent?: string;
+  confidence?: number;
+  createdAt: string;
+}
+
+export interface SelfHostedConversation {
+  id: string;
+  customerName: string;
+  customerPhone?: string;
+  businessName?: string;
+  city?: string;
+  leadId?: string;
+  deviceId?: string;
+  assignedTo?: string;
+  presence: 'online' | 'offline';
+  lastActiveAt: string;
+  customerTyping: boolean;
+  agentTyping: boolean;
+  aiEnabled: boolean;
+  mode: 'automatic' | 'manual';
+  humanEscalated: boolean;
+  escalationReason?: string;
+  aiRepliesCount: number;
+  lastAiReplyAt?: string;
+  detectedLanguage: string;
+  detectedIntent: string;
+  leadQualificationScore: number;
+  recommendedService?: string;
+  recommendedOffer?: string;
+  crmSummary?: string;
+  leadStatus: LeadStatus;
+  optedOut: boolean;
+  blocked: boolean;
+  unreadCount: number;
+  lastMessagePreview: string;
+  lastMessageAt: string;
+  createdAt: string;
+}
+
+export type AutomationTriggerType =
+  | 'incoming_message'
+  | 'intent_detected'
+  | 'escalation_triggered'
+  | 'opt_out_keyword'
+  | 'follow_up_due';
+
+export interface AutomationRule {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  trigger: AutomationTriggerType;
+  conditionKeyword?: string;
+  conditionIntent?: string;
+  actions: {
+    autoAiReply: boolean;
+    updateLeadStatus?: LeadStatus;
+    createFollowUpDays?: number;
+    assignToEmail?: string;
+    notifyTeam: boolean;
+    escalateOnLowConfidence: boolean;
+  };
+  executionCount: number;
+  retryCount: number;
+  lastExecutedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BusinessHoursConfig {
+  enabled: boolean;
+  timezone: string;
+  startHour: number;
+  endHour: number;
+  allowWeekends: boolean;
+}
+
+export interface AdminMessagingControls {
+  globalAiEnabled: boolean;
+  mode: 'automatic' | 'manual';
+  emergencyStop: boolean;
+  maxAiRepliesPerConversation: number;
+  minAiReplyIntervalSeconds: number;
+  maxMessagesPerMinutePerDevice: number;
+  businessHours: BusinessHoursConfig;
+  allowedLanguages: string[];
+  updatedAt: string;
+  updatedByEmail?: string;
+}
+
+export interface BlockedUserRecord {
+  id: string;
+  identifier: string;
+  reason: string;
+  blockedByEmail: string;
+  createdAt: string;
+}
+
+export interface MessageReportRecord {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  reportedBy: string;
+  reason: string;
+  excerpt: string;
+  createdAt: string;
+  status: 'open' | 'reviewed';
+}
+
+export interface SelfHostedChatNotification {
+  id: string;
+  eventType: string;
+  title: string;
+  message: string;
+  conversationId?: string;
+  severity: 'info' | 'warning' | 'critical';
+  read: boolean;
+  createdAt: string;
+}
+
+export interface SelfHostedChatSnapshot {
+  conversations: SelfHostedConversation[];
+  messagesByConversation: Record<string, SelfHostedMessage[]>;
+  automations: AutomationRule[];
+  controls: AdminMessagingControls;
+  blockedUsers: BlockedUserRecord[];
+  reports: MessageReportRecord[];
+  notifications: SelfHostedChatNotification[];
+  stats: {
+    totalConversations: number;
+    onlineCustomers: number;
+    totalMessages: number;
+    aiRepliesSent: number;
+    escalatedCount: number;
+    optedOutCount: number;
+    blockedCount: number;
+    reportsOpenCount: number;
+  };
+}
+
+// --- Kapso WhatsApp AI Automation Types ---
+
+export type KapsoAutomationMode = 'automatic' | 'manual' | 'hybrid';
+
+export type KapsoDeliveryStatus = 'received' | 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
+
+export type KapsoMessageType =
+  | 'text'
+  | 'image'
+  | 'document'
+  | 'audio'
+  | 'video'
+  | 'template'
+  | 'interactive'
+  | 'unknown';
+
+export type KapsoConsentStatus = 'CUSTOMER_INITIATED' | 'OPTED_IN' | 'PENDING' | 'OPTED_OUT';
+
+export interface KapsoConnectionRecord {
+  id: string;
+  ownerId?: string;
+  provider: 'Kapso';
+  phoneNumberId?: string;
+  displayPhoneNumber?: string;
+  verifiedName?: string;
+  webhookUrl?: string;
+  webhookStatus: 'configured' | 'unconfigured' | 'error';
+  connectionStatus: ProviderHealthEnum;
+  maskedApiKeyHint?: string;
+  lastWebhookAt?: string;
+  lastMessageAt?: string;
+  lastApiError?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KapsoContactRecord {
+  id: string;
+  ownerId?: string;
+  phone?: string;
+  bsuid?: string;
+  name: string;
+  businessName?: string;
+  leadSource: string;
+  requirements?: string;
+  conversationSummary?: string;
+  leadScore: number;
+  leadStatus: string;
+  lastInteractionAt?: string;
+  nextFollowUpAt?: string;
+  optedOut: boolean;
+  blocked: boolean;
+  consentStatus: KapsoConsentStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KapsoConversationRecord {
+  id: string;
+  ownerId?: string;
+  contactId: string;
+  phone?: string;
+  bsuid?: string;
+  contactName: string;
+  businessName?: string;
+  mode: KapsoAutomationMode;
+  aiEnabled: boolean;
+  paused: boolean;
+  humanTakeover: boolean;
+  takeoverReason?: string;
+  status: 'open' | 'pending_approval' | 'escalated' | 'closed';
+  unreadCount: number;
+  detectedLanguage?: string;
+  detectedIntent?: string;
+  leadScore: number;
+  leadStatus?: string;
+  summary?: string;
+  lastMessagePreview?: string;
+  lastMessageAt?: string;
+  lastInboundAt?: string;
+  aiRepliesCount: number;
+  lastAiReplyAt?: string;
+  sendingLockUntil?: string;
+  optedOut: boolean;
+  blocked: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KapsoMessageRecord {
+  id: string;
+  ownerId?: string;
+  conversationId: string;
+  externalMessageId?: string;
+  direction: 'inbound' | 'outbound';
+  senderType: 'customer' | 'ai' | 'owner';
+  messageType: KapsoMessageType;
+  body: string;
+  mediaUrl?: string;
+  transcript?: string;
+  deliveryStatus: KapsoDeliveryStatus;
+  errorDetails?: string;
+  language?: string;
+  intent?: string;
+  confidence?: number;
+  sentAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KapsoHybridSuggestion {
+  id: string;
+  conversationId: string;
+  inboundMessageId: string;
+  suggestedReply: string;
+  detectedLanguage: string;
+  intent: string;
+  confidence: number;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+}
+
+export interface KapsoWebhookEventRecord {
+  id: string;
+  ownerId?: string;
+  idempotencyKey?: string;
+  eventType: string;
+  externalMessageId?: string;
+  signatureValid: boolean;
+  processingStatus: 'processed' | 'duplicate' | 'ignored' | 'rejected' | 'failed';
+  summary: string;
+  error?: string;
+  receivedAt: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KapsoAutomationSettingsRecord {
+  id: string;
+  ownerId?: string;
+  globalAiEnabled: boolean;
+  defaultMode: KapsoAutomationMode;
+  emergencyStop: boolean;
+  requireHumanApproval: boolean;
+  aiPersonality: 'Professional' | 'Consultative' | 'Friendly' | 'Concise';
+  maxRepliesPerConversation: number;
+  minReplyIntervalSeconds: number;
+  perCustomerRateLimitPerHour: number;
+  businessHoursEnabled: boolean;
+  businessHoursTimezone: string;
+  businessHoursStartHour: number;
+  businessHoursEndHour: number;
+  businessHoursAllowWeekends: boolean;
+  businessHoursSummary: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KapsoTemplateRecord {
+  id: string;
+  ownerId?: string;
+  name: string;
+  category: string;
+  language: string;
+  status: string;
+  bodyPreview?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KapsoFollowupRecord {
+  id: string;
+  ownerId?: string;
+  contactId: string;
+  conversationId?: string;
+  contactName: string;
+  phone?: string;
+  dueAt: string;
+  reason: string;
+  templateName?: string;
+  status: 'scheduled' | 'sent' | 'blocked_24h' | 'cancelled_opt_out' | 'completed';
+  requiresTemplate: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KapsoAuditLogRecord {
+  id: string;
+  ownerId?: string;
+  actor: string;
+  action: string;
+  targetId?: string;
+  details: string;
+  severity: 'info' | 'warning' | 'critical';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KapsoRetryJob {
+  id: string;
+  conversationId: string;
+  inboundMessageId: string;
+  attempts: number;
+  maxAttempts: number;
+  status: 'queued' | 'processing' | 'completed' | 'dead_letter';
+  lastError?: string;
+  nextAttemptAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KapsoPublicConfigStatus {
+  configured: boolean;
+  sendConfigured: boolean;
+  webhookConfigured: boolean;
+  missingVars: string[];
+  apiKeyConfigured: boolean;
+  maskedApiKeyHint: string;
+  phoneNumberId: string;
+  phoneNumberIdConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  baseUrl: string;
+  platformBaseUrl: string;
+  webhookPath: string;
+}
+
+export interface KapsoBulkOutreachRecipient {
+  leadId?: string;
+  businessName: string;
+  phone: string;
+  category?: string;
+  city?: string;
+  websiteStatus?: WebsiteClassification;
+  eligibility: ContactEligibility;
+  eligible: boolean;
+  blockedReason?: string;
+  requiresTemplate: boolean;
+  businessAngle: string;
+  recommendedService: string;
+  personalizedMessage: string;
+  templateParams: string[];
+  status: 'Prepared' | 'Queued' | 'Sent' | 'Failed' | 'Blocked' | 'Cancelled';
+  externalMessageId?: string;
+  errorMessage?: string;
+  sentAt?: string;
+}
+
+export interface KapsoBulkOutreachBatch {
+  id: string;
+  title: string;
+  dispatchMode: 'smart' | 'template' | 'freeform_24h';
+  templateName?: string;
+  languageCode: string;
+  status: 'Prepared' | 'Running' | 'Paused' | 'Cancelled' | 'Completed' | 'Emergency Stopped';
+  totalSelected: number;
+  eligibleCount: number;
+  blockedCount: number;
+  sentCount: number;
+  failedCount: number;
+  recipients: KapsoBulkOutreachRecipient[];
+  createdByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KapsoWorkspaceSnapshot {
+  configStatus: KapsoPublicConfigStatus;
+  connection: KapsoConnectionRecord;
+  settings: KapsoAutomationSettingsRecord;
+  contacts: KapsoContactRecord[];
+  conversations: KapsoConversationRecord[];
+  messagesByConversation: Record<string, KapsoMessageRecord[]>;
+  suggestions: KapsoHybridSuggestion[];
+  webhookEvents: KapsoWebhookEventRecord[];
+  templates: KapsoTemplateRecord[];
+  followups: KapsoFollowupRecord[];
+  auditLogs: KapsoAuditLogRecord[];
+  retryJobs: KapsoRetryJob[];
+  deadLetterJobs: KapsoRetryJob[];
+  bulkOutreachBatches: KapsoBulkOutreachBatch[];
+  approvedKbSyncedAt: string | null;
+  approvedServicesSummary: string;
+  stats: {
+    totalConversations: number;
+    unreadCount: number;
+    pendingApprovalCount: number;
+    escalatedCount: number;
+    optedOutCount: number;
+    blockedCount: number;
+    aiRepliesSent: number;
+    ownerRepliesSent: number;
+    failedSends: number;
+  };
+}
+
+
+
 
 

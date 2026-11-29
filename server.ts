@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import dns from 'node:dns/promises';
@@ -75,6 +76,82 @@ import {
   startCoverageJob,
   testGoogleMapsConnection,
 } from './src/lib/googlePlaces';
+import {
+  authenticateQrDevice,
+  buildOfficialWaMeLink,
+  completeQrPairing,
+  disconnectQrDevice,
+  getQrMessagingOverview,
+  isServerAdmin,
+  issueQrPairingToken,
+  parsePastedConversation,
+  recordQrSecurityEvent,
+  removeQrDevice,
+  revokeQrDevice,
+  rotateQrDeviceToken,
+  setQrEmergencyDisable,
+  syncServerAdminRoles,
+  verifySameOriginRequest,
+} from './src/lib/qrMessaging';
+import { OfficialWhatsAppAdapter } from './src/lib/officialWhatsAppAdapter';
+import { attachSelfHostedChatWsServer } from './src/lib/chatWsHub';
+import {
+  blockChatIdentifier,
+  checkScopedRateLimit,
+  createOrGetConversation,
+  deleteAutomationRule,
+  deleteChatMessage,
+  getAdminMessagingControls,
+  getConversationMessages,
+  getSelfHostedChatSnapshot,
+  listAutomations,
+  listSelfHostedConversations,
+  markChatNotificationRead,
+  markConversationRead,
+  postSelfHostedMessage,
+  processAutonomousSelfHostedReply,
+  reportChatMessage,
+  resolveChatAttachmentFile,
+  setChatEmergencyStopState,
+  syncChatKnowledgeCache,
+  unblockChatIdentifier,
+  updateAdminMessagingControls,
+  updateConversationControls,
+  upsertAutomationRule,
+  validateAndSaveChatAttachment,
+  type ChatAiGenerator,
+} from './src/lib/selfHostedChat';
+import { getKapsoPublicStatus } from './src/lib/kapsoClient';
+import {
+  approveHybridSuggestion,
+  controlKapsoBulkOutreach,
+  executeKapsoFollowup,
+  getKapsoWorkspaceSnapshot,
+  handleKapsoWebhookGet,
+  handleKapsoWebhookMethodNotAllowed,
+  handleKapsoWebhookPost,
+  prepareKapsoBulkOutreach,
+  refreshKapsoConnectionStatus,
+  registerKapsoWebhookEndpoint,
+  rejectHybridSuggestion,
+  retryKapsoDeadLetterJob,
+  scheduleKapsoFollowup,
+  sendManualKapsoMedia,
+  sendManualKapsoReply,
+  sendManualKapsoTemplate,
+  setKapsoBroadcaster,
+  setKapsoContactBlockOrOptOut,
+  setKapsoEmergencyStop,
+  syncApprovedKnowledgeToKapso,
+  syncKapsoTemplatesFromApi,
+  updateKapsoConversationControls,
+  updateKapsoSettings,
+} from './src/lib/kapsoAutomation';
+import {
+  buildSalespersonPitch,
+  type SalesPitchLeadInput,
+  type SalesPitchTone,
+} from './src/lib/salesPitchBuilder';
 
 const PORT = 3000;
 
@@ -137,6 +214,31 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
   } catch {
     res.status(401).json({ error: 'Invalid or expired authentication token.' });
   }
+}
+
+function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.user || !isServerAdmin(req.user.email)) {
+    res.status(403).json({
+      error: 'Admin or Master Admin authorization required for messaging connection management.',
+    });
+    return;
+  }
+  next();
+}
+
+function requireCsrfGuard(req: Request, res: Response, next: NextFunction) {
+  const check = verifySameOriginRequest({
+    method: req.method,
+    origin: req.header('origin'),
+    referer: req.header('referer'),
+    host: req.header('host'),
+    requestedWith: req.header('x-requested-with'),
+  });
+  if (!check.ok) {
+    res.status(403).json({ error: check.error || 'CSRF check failed.' });
+    return;
+  }
+  next();
 }
 
 const serverMetrics = {
@@ -485,7 +587,28 @@ const COUNTRY_CODES: Record<string, string> = {
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   app.set('trust proxy', 1);
+
+  const chatWsHub = attachSelfHostedChatWsServer({
+    httpServer,
+    verifyAgentToken: async (token: string) => {
+      try {
+        const decoded = await adminAuth.verifyIdToken(token);
+        return {
+          uid: decoded.uid,
+          email: decoded.email || '',
+          emailVerified: Boolean(decoded.email_verified),
+        };
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  setKapsoBroadcaster((eventType, payload) => {
+    chatWsHub.broadcastToWorkspaceAndDevice({ type: eventType, ...payload });
+  });
 
   app.use(
     helmet({
@@ -497,9 +620,11 @@ async function startServer() {
           scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://apis.google.com', 'https://*.firebaseapp.com'],
           styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
-          imgSrc: ["'self'", 'data:', 'https://*.googleusercontent.com', 'https://*.ggpht.com'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https://*.googleusercontent.com', 'https://*.ggpht.com'],
           connectSrc: [
             "'self'",
+            'ws:',
+            'wss:',
             'https://*.googleapis.com',
             'https://*.google.com',
             'https://*.firebaseio.com',
@@ -523,7 +648,7 @@ async function startServer() {
   });
 
   app.use((req, res, next) => {
-    if (req.path === '/api/webhooks/whatsapp' && req.method === 'POST') {
+    if ((req.path === '/api/webhooks/whatsapp' || req.path === '/api/webhooks/kapso') && req.method === 'POST') {
       next();
       return;
     }
@@ -582,9 +707,12 @@ async function startServer() {
         openStreetMapAvailable: true,
         whatsappConfigured: waConfig.configured,
         whatsappMissingVars: waConfig.missingVars,
+        kapsoConfigured: getKapsoPublicStatus().configured,
+        kapsoMissingVars: getKapsoPublicStatus().missingVars,
       },
       tavily,
       whatsapp: waConfig,
+      kapso: getKapsoPublicStatus(),
       webhookMonitoring: getWebhookMonitoringState(),
     });
   });
@@ -618,6 +746,10 @@ async function startServer() {
       whatsapp: {
         ...waConfig,
         providerHealth: waConfig.configured ? 'CONNECTED' : 'NOT CONFIGURED',
+      },
+      kapso: {
+        ...getKapsoPublicStatus(),
+        providerHealth: getKapsoPublicStatus().sendConfigured ? 'CONNECTED' : 'NOT CONFIGURED',
       },
       googleMaps: {
         configured: Boolean(gMaps.key),
@@ -1115,7 +1247,16 @@ async function startServer() {
       } else if (mode === 'summarize') {
         taskPrompt = `Summarize the verified customer situation and suggest the next respectful follow-up action based ONLY on the facts below (do not invent any agreement):\n\nBusiness Context: ${cleanBiz}\nCustomer Message: ${cleanCustomerMsg}`;
       } else if (mode === 'draft_opening') {
-        taskPrompt = `Generate a personalized, respectful Stage 1-2 WhatsApp opening message representing HackifyPro for this business based ONLY on the verified facts below. Start naturally without immediate hard pitching, reference their business category/city or verified website gap gently, and ask one open business question.\n\nVerified Business Context:\n${cleanBiz}`;
+        taskPrompt = `Write a sharp, natural, consultative WhatsApp opening message as a real B2B salesperson from HackifyPro.
+Rules:
+1. Tailor it specifically to the recipient's exact business category, city/area, and verified website status/problems below.
+2. Open with a relevant observation (their Google rating/review trust if provided, or their local business presence).
+3. Explain one specific revenue/enquiry outcome HackifyPro can unlock for their exact type of business (e.g., direct clinic bookings, commission-free restaurant orders, showroom catalogue + WhatsApp inquiries, B2B RFQ portal) without sounding robotic or spammy.
+4. End with one low-friction, conversational salesperson question (e.g., offering a 2-minute tailored sample layout on WhatsApp).
+5. Use ONLY verified facts below. Never invent prices, discounts, fake audits, or fake client metrics.
+
+Verified Business Context:
+${cleanBiz}`;
       } else {
         taskPrompt = `Business Context:\n${cleanBiz || 'No specific business record attached.'}\n\nCustomer Message:\n${cleanCustomerMsg || 'Start an initial friendly Stage 1 greeting.'}\n\n${
           detectedObjection ? `Detected Objection/Signal: ${detectedObjection}. Respond respectfully without arguing.` : ''
@@ -1182,6 +1323,165 @@ async function startServer() {
         configured: e.code !== 'NOT_CONFIGURED',
         missingCredential: e.missingCredential,
       });
+    }
+  });
+
+  // One-click Batch Salesperson Pitch Generator (tailors each business uniquely; falls back cleanly to category-aware playbook)
+  app.post('/api/ai/batch-sales-pitch', requireAuth, heavyLimiter, async (req: AuthedRequest, res: Response) => {
+    try {
+      const rawLeads = Array.isArray(req.body?.leads) ? req.body.leads : [];
+      if (!rawLeads.length) {
+        res.status(400).json({ error: 'Provide at least 1 business lead to generate personalized salesperson pitches.' });
+        return;
+      }
+
+      const language = clampString(req.body?.language, 60) || 'Hinglish (Roman Hindi)';
+      const rawTone = clampString(req.body?.tone, 60);
+      const tone: SalesPitchTone =
+        rawTone === 'Friendly Advisor' || rawTone === 'Direct Value Pitch'
+          ? rawTone
+          : 'Consultative Salesperson';
+      const approvedServicesContext = clampString(req.body?.approvedServicesContext, 3500);
+      const knowledgeBaseContext = clampString(req.body?.knowledgeBaseContext, 3500);
+      const provider = clampString(req.body?.provider, 40) || 'Gemini';
+      const model = clampString(req.body?.model, 80);
+
+      const leadsInput: Array<SalesPitchLeadInput & { id?: string }> = rawLeads.slice(0, 50).map((item: Record<string, unknown>) => ({
+        id: clampString(item.id, 128) || undefined,
+        businessName: clampString(item.businessName, 180) || 'Business',
+        category: clampString(item.category, 100) || undefined,
+        city: clampString(item.city, 100) || undefined,
+        area: clampString(item.area, 120) || undefined,
+        state: clampString(item.state, 100) || undefined,
+        website: clampString(item.website, 300) || undefined,
+        websiteStatus: clampString(item.websiteStatus, 60) as WebsiteClassification | undefined,
+        rating: typeof item.rating === 'number' ? item.rating : undefined,
+        userRatingCount: typeof item.userRatingCount === 'number' ? item.userRatingCount : undefined,
+        interestedService: clampString(item.interestedService, 200) || undefined,
+        researchEvidence: clampString(item.researchEvidence, 800) || undefined,
+        visibleDigitalProblems: clampString(item.visibleDigitalProblems, 600) || undefined,
+        hackifyProOpportunity: clampString(item.hackifyProOpportunity, 600) || undefined,
+        auditSummary: clampString(item.auditSummary, 600) || undefined,
+        preferredLanguage: clampString(item.preferredLanguage, 60) || language,
+      }));
+
+      const baselines = leadsInput.map((lead) => ({
+        id: lead.id || '',
+        businessName: lead.businessName,
+        ...buildSalespersonPitch(lead, { language, tone }),
+      }));
+
+      const hasAiKey =
+        provider === 'OpenAI-Compatible'
+          ? Boolean(process.env.OPENAI_API_KEY?.trim())
+          : Boolean(process.env.GEMINI_API_KEY?.trim());
+
+      if (!hasAiKey) {
+        res.json({
+          ok: true,
+          mode: 'smart_template',
+          notice: 'Generated tailored salesperson pitches using HackifyPro industry playbooks (server AI key not configured for LLM rewrite).',
+          results: baselines,
+        });
+        return;
+      }
+
+      try {
+        const systemInstruction = `You are a seasoned, persuasive, consultative Indian B2B salesperson working for HackifyPro (websites, e-commerce, Android apps, CRM/ERP, booking automation, WhatsApp AI bots).
+Your job is to craft ONE unique WhatsApp opening message per business in the batch so EVERY business receives a pitch written specifically for THAT exact business.
+Rules:
+- Language: ${language}. Tone: ${tone}.
+- Sound like a real experienced salesperson on WhatsApp: crisp (3 short lines/paragraphs max), warm, specific to their industry & city, focused on customer enquiries/bookings/direct revenue — NOT generic "Dear Sir/Madam" spam.
+- Reference ONLY verified facts from each business object (category, city/area, Google rating/review count if present, website presence/gap, visibleDigitalProblems, hackifyProOpportunity).
+- NEVER invent prices, percentages, fake discounts, or fake case-study numbers.
+- If approvedServicesContext is provided, align service names accurately.
+${approvedServicesContext ? `\nApproved HackifyPro Services:\n${approvedServicesContext}` : ''}
+${knowledgeBaseContext ? `\nKnowledge Base:\n${knowledgeBaseContext}` : ''}`;
+
+        const promptItems = leadsInput.map((l, idx) => ({
+          index: idx,
+          businessName: l.businessName,
+          category: l.category || 'Local Business',
+          location: [l.area, l.city, l.state].filter(Boolean).join(', ') || 'India',
+          websiteStatus: l.websiteStatus || 'Uncertain',
+          website: l.website || 'None',
+          rating: l.rating,
+          reviews: l.userRatingCount,
+          verifiedGaps: l.visibleDigitalProblems || l.auditSummary || l.researchEvidence || '',
+          recommendedService: baselines[idx].recommendedService,
+        }));
+
+        const jsonSchema = {
+          type: Type.OBJECT,
+          properties: {
+            pitches: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  index: { type: Type.INTEGER },
+                  businessAngle: { type: Type.STRING },
+                  recommendedService: { type: Type.STRING },
+                  message: { type: Type.STRING },
+                },
+                required: ['index', 'businessAngle', 'recommendedService', 'message'],
+              },
+            },
+          },
+          required: ['pitches'],
+        };
+
+        const aiRes = await callActiveAI({
+          provider,
+          model,
+          systemInstruction,
+          userPrompt: `Generate distinct salesperson WhatsApp messages for these ${promptItems.length} businesses:\n${JSON.stringify(promptItems, null, 2)}`,
+          jsonSchema: provider === 'Gemini' ? jsonSchema : undefined,
+        });
+
+        const parsed = JSON.parse(aiRes.text) as {
+          pitches?: Array<{
+            index?: number;
+            businessAngle?: string;
+            recommendedService?: string;
+            message?: string;
+          }>;
+        };
+
+        const byIndex = new Map<number, { businessAngle?: string; recommendedService?: string; message?: string }>();
+        for (const p of parsed.pitches || []) {
+          if (typeof p.index === 'number') byIndex.set(p.index, p);
+        }
+
+        const merged = baselines.map((base, idx) => {
+          const aiItem = byIndex.get(idx);
+          const aiMsg = clampString(aiItem?.message, 3000);
+          return {
+            ...base,
+            businessAngle: clampString(aiItem?.businessAngle, 220) || base.businessAngle,
+            recommendedService: clampString(aiItem?.recommendedService, 180) || base.recommendedService,
+            message: aiMsg.length >= 25 ? aiMsg : base.message,
+          };
+        });
+
+        res.json({
+          ok: true,
+          mode: 'ai',
+          providerUsed: aiRes.providerUsed,
+          modelUsed: aiRes.modelUsed,
+          results: merged,
+        });
+      } catch (aiErr: unknown) {
+        const msg = aiErr instanceof Error ? aiErr.message : 'AI rewrite unavailable';
+        res.json({
+          ok: true,
+          mode: 'smart_template',
+          notice: `Fallback to industry salesperson playbooks (${msg.slice(0, 120)}).`,
+          results: baselines,
+        });
+      }
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Batch sales pitch generation failed.' });
     }
   });
 
@@ -2025,6 +2325,8 @@ async function startServer() {
     const servicesText = clampString(req.body?.servicesText, 4500);
     const kbText = clampString(req.body?.kbText, 4500);
     const updatedAt = syncApprovedKnowledgeToServer(servicesText, kbText);
+    syncChatKnowledgeCache(servicesText, kbText);
+    syncApprovedKnowledgeToKapso(servicesText, kbText);
     res.json({ ok: true, updatedAt });
   });
 
@@ -2100,6 +2402,1157 @@ async function startServer() {
     }
   });
 
+  // --- Kapso WhatsApp Business AI Automation Webhook & Workspace APIs ---
+  app.get('/api/webhooks/kapso', (req: Request, res: Response) => {
+    const result = handleKapsoWebhookGet({
+      mode: typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : undefined,
+      token: typeof req.query['hub.verify_token'] === 'string' ? req.query['hub.verify_token'] : undefined,
+      challenge: typeof req.query['hub.challenge'] === 'string' ? req.query['hub.challenge'] : undefined,
+    });
+    res.set(result.headers).status(result.status).send(result.body);
+  });
+
+  app.post(
+    '/api/webhooks/kapso',
+    express.raw({ type: '*/*', limit: MAX_WEBHOOK_BODY_BYTES }),
+    async (req: Request, res: Response) => {
+      try {
+        const rawBody = Buffer.isBuffer(req.body)
+          ? req.body
+          : (req as Request & { rawBody?: Buffer }).rawBody;
+        const result = await handleKapsoWebhookPost({
+          rawBody,
+          headers: req.headers,
+          aiGenerator: autonomousAiGenerator,
+        });
+        res.set(result.headers).status(result.status).send(result.body);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Unexpected Kapso webhook error.';
+        recordServerError('Kapso Webhook Runtime', msg);
+        res.status(500).json({ error: 'Internal server error processing Kapso webhook.' });
+      }
+    }
+  );
+
+  app.all('/api/webhooks/kapso', (_req: Request, res: Response) => {
+    const result = handleKapsoWebhookMethodNotAllowed();
+    res.set(result.headers).status(result.status).send(result.body);
+  });
+
+  app.get('/api/kapso/status', requireAuth, (_req: AuthedRequest, res: Response) => {
+    res.json(getKapsoPublicStatus());
+  });
+
+  app.get('/api/kapso/snapshot', requireAuth, (_req: AuthedRequest, res: Response) => {
+    res.json(getKapsoWorkspaceSnapshot());
+  });
+
+  app.post('/api/kapso/test-connection', requireAuth, requireAdmin, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    const health = await refreshKapsoConnectionStatus(req.user!.email);
+    res.status(health.connected ? 200 : health.providerStatus === 'NOT CONFIGURED' ? 503 : 502).json(health);
+  });
+
+  app.post('/api/kapso/register-webhook', requireAuth, requireAdmin, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    const proto = req.header('x-forwarded-proto') || req.protocol || 'https';
+    const host = req.header('x-forwarded-host') || req.header('host') || `localhost:${PORT}`;
+    const defaultUrl = `${process.env.APP_URL?.trim() || `${proto}://${host}`}/api/webhooks/kapso`;
+    const webhookUrl = clampString(req.body?.webhookUrl, 400) || defaultUrl;
+    const result = await registerKapsoWebhookEndpoint(webhookUrl, req.user!.email);
+    res.status(result.ok ? 200 : 400).json({ ...result, webhookUrl });
+  });
+
+  app.post('/api/kapso/templates/sync', requireAuth, requireAdmin, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    const result = await syncKapsoTemplatesFromApi(req.user!.email);
+    res.status(result.ok ? 200 : 502).json(result);
+  });
+
+  app.post('/api/kapso/settings', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    const b = req.body || {};
+    const patch: Record<string, unknown> = {};
+    if (typeof b.globalAiEnabled === 'boolean') patch.globalAiEnabled = b.globalAiEnabled;
+    if (b.defaultMode === 'automatic' || b.defaultMode === 'manual' || b.defaultMode === 'hybrid') {
+      patch.defaultMode = b.defaultMode;
+    }
+    if (typeof b.requireHumanApproval === 'boolean') patch.requireHumanApproval = b.requireHumanApproval;
+    if (['Professional', 'Consultative', 'Friendly', 'Concise'].includes(b.aiPersonality)) {
+      patch.aiPersonality = b.aiPersonality;
+    }
+    if (typeof b.maxRepliesPerConversation === 'number') {
+      patch.maxRepliesPerConversation = Math.max(1, Math.min(500, Math.round(b.maxRepliesPerConversation)));
+    }
+    if (typeof b.minReplyIntervalSeconds === 'number') {
+      patch.minReplyIntervalSeconds = Math.max(0, Math.min(3600, Math.round(b.minReplyIntervalSeconds)));
+    }
+    if (typeof b.perCustomerRateLimitPerHour === 'number') {
+      patch.perCustomerRateLimitPerHour = Math.max(1, Math.min(500, Math.round(b.perCustomerRateLimitPerHour)));
+    }
+    if (typeof b.businessHoursEnabled === 'boolean') patch.businessHoursEnabled = b.businessHoursEnabled;
+    if (typeof b.businessHoursStartHour === 'number') {
+      patch.businessHoursStartHour = Math.max(0, Math.min(23, Math.round(b.businessHoursStartHour)));
+    }
+    if (typeof b.businessHoursEndHour === 'number') {
+      patch.businessHoursEndHour = Math.max(1, Math.min(24, Math.round(b.businessHoursEndHour)));
+    }
+    if (typeof b.businessHoursAllowWeekends === 'boolean') patch.businessHoursAllowWeekends = b.businessHoursAllowWeekends;
+    if (typeof b.businessHoursSummary === 'string') patch.businessHoursSummary = clampString(b.businessHoursSummary, 200);
+    const updated = updateKapsoSettings(patch, req.user!.email);
+    res.json({ ok: true, settings: updated });
+  });
+
+  app.post('/api/kapso/emergency-stop', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    const enabled = Boolean(req.body?.enabled);
+    const settings = setKapsoEmergencyStop(enabled, req.user!.email);
+    res.json({ ok: true, settings });
+  });
+
+  app.post('/api/kapso/conversations/:id/controls', requireAuth, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const b = req.body || {};
+      const conv = updateKapsoConversationControls({
+        conversationId: clampString(req.params.id, 128),
+        mode: b.mode === 'automatic' || b.mode === 'manual' || b.mode === 'hybrid' ? b.mode : undefined,
+        aiEnabled: typeof b.aiEnabled === 'boolean' ? b.aiEnabled : undefined,
+        paused: typeof b.paused === 'boolean' ? b.paused : undefined,
+        humanTakeover: typeof b.humanTakeover === 'boolean' ? b.humanTakeover : undefined,
+        markRead: Boolean(b.markRead),
+        leadStatus: typeof b.leadStatus === 'string' ? clampString(b.leadStatus, 60) : undefined,
+        actorEmail: req.user!.email,
+      });
+      res.json({ ok: true, conversation: conv });
+    } catch (err: unknown) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Conversation update failed.' });
+    }
+  });
+
+  app.post('/api/kapso/conversations/:id/reply', requireAuth, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = clampString(req.body?.body, 4000);
+      if (!body) {
+        res.status(400).json({ error: 'Message body is required.' });
+        return;
+      }
+      const result = await sendManualKapsoReply({
+        conversationId: clampString(req.params.id, 128),
+        body,
+        actorEmail: req.user!.email,
+      });
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to send Kapso reply.' });
+    }
+  });
+
+  app.post('/api/kapso/conversations/:id/template', requireAuth, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    try {
+      const templateName = clampString(req.body?.templateName, 140);
+      const languageCode = clampString(req.body?.languageCode, 40) || 'en';
+      const bodyParams = Array.isArray(req.body?.bodyParams)
+        ? req.body.bodyParams.map((p: unknown) => clampString(p, 300)).filter(Boolean)
+        : [];
+      if (!templateName) {
+        res.status(400).json({ error: 'templateName is required.' });
+        return;
+      }
+      const result = await sendManualKapsoTemplate({
+        conversationId: clampString(req.params.id, 128),
+        templateName,
+        languageCode,
+        bodyParams,
+        actorEmail: req.user!.email,
+      });
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to send Kapso template.' });
+    }
+  });
+
+  app.post('/api/kapso/conversations/:id/media', requireAuth, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    try {
+      const mediaType = clampString(req.body?.mediaType, 20) as 'image' | 'document' | 'audio' | 'video';
+      const mediaUrl = clampString(req.body?.mediaUrl, 500);
+      const caption = clampString(req.body?.caption, 1000);
+      if (!['image', 'document', 'audio', 'video'].includes(mediaType) || !mediaUrl) {
+        res.status(400).json({ error: 'Valid mediaType and public HTTPS mediaUrl are required.' });
+        return;
+      }
+      const check = await validateAndCheckDnsForUrl(mediaUrl);
+      if (!check.valid || !check.normalizedUrl) {
+        res.status(400).json({ error: check.error || 'Unsafe or invalid media URL.' });
+        return;
+      }
+      const result = await sendManualKapsoMedia({
+        conversationId: clampString(req.params.id, 128),
+        mediaType,
+        mediaUrl: check.normalizedUrl,
+        caption,
+        actorEmail: req.user!.email,
+      });
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to send media via Kapso.' });
+    }
+  });
+
+  app.post('/api/kapso/suggestions/:id/approve', requireAuth, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    try {
+      const editedReply = typeof req.body?.editedReply === 'string' ? clampString(req.body.editedReply, 4000) : undefined;
+      const result = await approveHybridSuggestion({
+        suggestionId: clampString(req.params.id, 128),
+        editedReply,
+        actorEmail: req.user!.email,
+      });
+      res.status(result.ok ? 200 : 502).json(result);
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Approval failed.' });
+    }
+  });
+
+  app.post('/api/kapso/suggestions/:id/reject', requireAuth, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    const ok = rejectHybridSuggestion(clampString(req.params.id, 128), req.user!.email);
+    res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  app.post('/api/kapso/contacts/:id/compliance', requireAuth, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const contact = setKapsoContactBlockOrOptOut({
+        contactId: clampString(req.params.id, 128),
+        optedOut: typeof req.body?.optedOut === 'boolean' ? req.body.optedOut : undefined,
+        blocked: typeof req.body?.blocked === 'boolean' ? req.body.blocked : undefined,
+        actorEmail: req.user!.email,
+      });
+      res.json({ ok: true, contact });
+    } catch (err: unknown) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Compliance update failed.' });
+    }
+  });
+
+  app.post('/api/kapso/followups', requireAuth, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const contactId = clampString(req.body?.contactId, 128);
+      const conversationId = clampString(req.body?.conversationId, 128) || undefined;
+      const dueAt = clampString(req.body?.dueAt, 60) || new Date(Date.now() + 86400_000).toISOString();
+      const reason = clampString(req.body?.reason, 400);
+      const templateName = clampString(req.body?.templateName, 140) || undefined;
+      if (!contactId || !reason) {
+        res.status(400).json({ error: 'contactId and reason are required.' });
+        return;
+      }
+      const followup = scheduleKapsoFollowup({
+        contactId,
+        conversationId,
+        dueAt,
+        reason,
+        templateName,
+        actorEmail: req.user!.email,
+      });
+      res.json({ ok: true, followup });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to schedule follow-up.' });
+    }
+  });
+
+  app.post('/api/kapso/followups/:id/execute', requireAuth, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    try {
+      const followup = await executeKapsoFollowup(clampString(req.params.id, 128), req.user!.email);
+      res.json({ ok: true, followup });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to send follow-up.' });
+    }
+  });
+
+  app.post('/api/kapso/dead-letter/:id/retry', requireAuth, requireAdmin, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    const ok = await retryKapsoDeadLetterJob(
+      clampString(req.params.id, 128),
+      autonomousAiGenerator,
+      req.user!.email
+    );
+    if (!ok) {
+      res.status(404).json({ error: 'Dead-letter retry job not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/kapso/bulk-outreach/prepare', requireAuth, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const b = req.body || {};
+      const rawLeads = Array.isArray(b.leads) ? b.leads : [];
+      if (!rawLeads.length) {
+        res.status(400).json({ error: 'Select at least 1 business before preparing Kapso bulk outreach.' });
+        return;
+      }
+
+      const dispatchMode =
+        b.dispatchMode === 'template' || b.dispatchMode === 'freeform_24h' ? b.dispatchMode : 'smart';
+      const pitchTone: SalesPitchTone =
+        b.pitchTone === 'Friendly Advisor' || b.pitchTone === 'Direct Value Pitch'
+          ? b.pitchTone
+          : 'Consultative Salesperson';
+
+      const leads = rawLeads.slice(0, 100).map((item: Record<string, unknown>) => ({
+        leadId: clampString(item.leadId, 128) || undefined,
+        businessName: clampString(item.businessName, 180) || 'Business',
+        phone: clampString(item.phone, 40) || undefined,
+        category: clampString(item.category, 100) || undefined,
+        city: clampString(item.city, 100) || undefined,
+        area: clampString(item.area, 120) || undefined,
+        website: clampString(item.website, 300) || undefined,
+        websiteStatus: (clampString(item.websiteStatus, 60) || undefined) as WebsiteClassification | undefined,
+        rating: typeof item.rating === 'number' ? item.rating : undefined,
+        userRatingCount: typeof item.userRatingCount === 'number' ? item.userRatingCount : undefined,
+        interestedService: clampString(item.interestedService, 200) || undefined,
+        visibleDigitalProblems: clampString(item.visibleDigitalProblems, 600) || undefined,
+        eligibility: (clampString(item.eligibility, 60) || 'CONTACT PERMISSION UNKNOWN') as ContactEligibility,
+        personalizedMessage: clampString(item.personalizedMessage, 3000) || undefined,
+        businessAngle: clampString(item.businessAngle, 220) || undefined,
+        recommendedService: clampString(item.recommendedService, 180) || undefined,
+        templateParams: Array.isArray(item.templateParams)
+          ? item.templateParams.map((p: unknown) => clampString(p, 240)).filter(Boolean)
+          : undefined,
+      }));
+
+      const batch = prepareKapsoBulkOutreach({
+        title: clampString(b.title, 180) || `Kapso Sales Outreach (${leads.length} businesses)`,
+        dispatchMode,
+        templateName: clampString(b.templateName, 140) || undefined,
+        languageCode: clampString(b.languageCode, 32) || 'en',
+        pitchLanguage: clampString(b.pitchLanguage, 60) || 'Hinglish (Roman Hindi)',
+        pitchTone,
+        createdByEmail: req.user!.email,
+        leads,
+      });
+
+      res.json({ ok: true, batch });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Kapso bulk preparation failed.' });
+    }
+  });
+
+  app.post('/api/kapso/bulk-outreach/:id/:action', requireAuth, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    const action = clampString(req.params.action, 20);
+    if (!['start', 'resume', 'pause', 'cancel'].includes(action)) {
+      res.status(400).json({ error: 'Invalid Kapso bulk action. Use start, resume, pause, or cancel.' });
+      return;
+    }
+    try {
+      const batch = await controlKapsoBulkOutreach({
+        batchId: clampString(req.params.id, 128),
+        action: action as 'start' | 'resume' | 'pause' | 'cancel',
+        actorEmail: req.user!.email,
+      });
+      res.json({ ok: true, batch });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Kapso bulk outreach control failed.' });
+    }
+  });
+
+  // Admin Role Sync (keeps server-side Admin authorization aligned with Firestore Admin roles)
+  app.post('/api/admin/roles-sync', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const rawEmails = Array.isArray(req.body?.adminEmails) ? req.body.adminEmails : [];
+      const emails = rawEmails
+        .map((e: unknown) => clampString(e, 254))
+        .filter((e: string) => e.includes('@'));
+      const synced = syncServerAdminRoles(req.user!.email, emails);
+      res.json({ ok: true, adminCount: synced.length });
+    } catch (err: unknown) {
+      res.status(403).json({ error: err instanceof Error ? err.message : 'Role sync denied.' });
+    }
+  });
+
+  // Self-Hosted QR Messaging Client Connection Management (Strictly HackifyPro service only)
+  app.get('/api/qr-messaging/overview', requireAuth, (_req: AuthedRequest, res: Response) => {
+    const adapterCfg = OfficialWhatsAppAdapter.getProviderConfig();
+    res.json(
+      getQrMessagingOverview({
+        configured: adapterCfg.configured,
+        sendEnabled: adapterCfg.sendEnabled,
+        webhookPath: adapterCfg.webhookPath,
+        missingVars: adapterCfg.missingVars,
+      })
+    );
+  });
+
+  app.post('/api/qr-messaging/pair-token', requireAuth, requireAdmin, heavyLimiter, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const deviceLabel = clampString(req.body?.deviceLabel, 80) || 'Mobile Companion';
+      const proto = req.header('x-forwarded-proto') || req.protocol || 'http';
+      const host = req.header('x-forwarded-host') || req.header('host') || `localhost:${PORT}`;
+      const originUrl = process.env.APP_URL?.trim() || `${proto}://${host}`;
+      const issued = issueQrPairingToken({
+        createdByEmail: req.user!.email,
+        deviceLabel,
+        originUrl,
+      });
+      res.json({ ok: true, ...issued });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to issue QR pairing token.' });
+    }
+  });
+
+  app.post('/api/qr-messaging/pair-complete', heavyLimiter, requireCsrfGuard, (req: Request, res: Response) => {
+    try {
+      const rawToken = clampString(req.body?.token, 200);
+      const deviceName = clampString(req.body?.deviceName, 80) || 'HackifyPro Mobile Client';
+      const clientPlatform = clampString(req.body?.clientPlatform, 60) || 'Mobile Web Client';
+      const paired = completeQrPairing({
+        rawToken,
+        deviceName,
+        clientPlatform,
+      });
+      res.json({
+        ok: true,
+        serviceName: 'HackifyPro Self-Hosted Messaging Client',
+        device: paired.device,
+        deviceSecret: paired.deviceSecret,
+      });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Device pairing failed.' });
+    }
+  });
+
+  app.get('/api/qr-messaging/client-session', (req: Request, res: Response) => {
+    const deviceId = clampString(req.header('x-device-id'), 80);
+    const deviceSecret = clampString(req.header('x-device-token'), 200);
+    const authResult = authenticateQrDevice(deviceId, deviceSecret);
+    if (!authResult.valid) {
+      res.status(401).json({ ok: false, error: authResult.reason || 'Invalid or revoked device session.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      serviceName: 'HackifyPro Self-Hosted Messaging Client',
+      device: authResult.device,
+    });
+  });
+
+  app.post('/api/qr-messaging/rotate-token', heavyLimiter, requireCsrfGuard, (req: Request, res: Response) => {
+    try {
+      const deviceId = clampString(req.header('x-device-id') || req.body?.deviceId, 80);
+      const currentSecret = clampString(req.header('x-device-token') || req.body?.deviceToken, 200);
+      const rotated = rotateQrDeviceToken({ deviceId, currentSecret });
+      chatWsHub.broadcastToWorkspaceAndDevice(
+        { type: 'device:status', device: rotated.device },
+        rotated.device.id
+      );
+      res.json({
+        ok: true,
+        device: rotated.device,
+        deviceSecret: rotated.deviceSecret,
+      });
+    } catch (err: unknown) {
+      res.status(401).json({ error: err instanceof Error ? err.message : 'Token rotation failed.' });
+    }
+  });
+
+  app.post('/api/qr-messaging/devices/:id/disconnect', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const device = disconnectQrDevice(clampString(req.params.id, 80), req.user!.email);
+      chatWsHub.closeAllForDevice(device.id, 'Disconnected by administrator.');
+      chatWsHub.broadcastToWorkspaceAndDevice({ type: 'device:status', device }, device.id);
+      res.json({ ok: true, device });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Disconnect failed.' });
+    }
+  });
+
+  app.post('/api/qr-messaging/devices/:id/revoke', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const device = revokeQrDevice(clampString(req.params.id, 80), req.user!.email);
+      chatWsHub.closeAllForDevice(device.id, 'Device credentials revoked by administrator.');
+      chatWsHub.broadcastToWorkspaceAndDevice({ type: 'device:status', device }, device.id);
+      res.json({ ok: true, device });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Revocation failed.' });
+    }
+  });
+
+  app.delete('/api/qr-messaging/devices/:id', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const id = clampString(req.params.id, 80);
+      const result = removeQrDevice(id, req.user!.email);
+      chatWsHub.closeAllForDevice(id, 'Device removed by administrator.');
+      chatWsHub.broadcastToWorkspaceAndDevice({ type: 'device:removed', deviceId: id }, id);
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Device removal failed.' });
+    }
+  });
+
+  app.post('/api/qr-messaging/emergency-stop', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const enabled = Boolean(req.body?.enabled);
+      const qrStopped = setQrEmergencyDisable(enabled, req.user!.email);
+      const waState = setEmergencyStop(enabled);
+      const chatControls = setChatEmergencyStopState(enabled, req.user!.email);
+      if (enabled) {
+        for (const d of getQrMessagingOverview({
+          configured: false,
+          sendEnabled: false,
+          webhookPath: '/api/webhooks/whatsapp',
+          missingVars: [],
+        }).devices) {
+          chatWsHub.closeAllForDevice(d.id, 'Emergency STOP activated by administrator.');
+        }
+      }
+      chatWsHub.broadcastToWorkspaceAndDevice({ type: 'controls:updated', controls: chatControls });
+      res.json({
+        ok: true,
+        emergencyDisabled: qrStopped,
+        whatsappEmergencyStop: waState.emergencyStop,
+        chatControls,
+      });
+    } catch (err: unknown) {
+      res.status(403).json({ error: err instanceof Error ? err.message : 'Emergency stop toggle denied.' });
+    }
+  });
+
+  // Self-Hosted Real-Time Chat Server, File Uploads, Automations & Autonomous AI Assistant
+  const chatAiGenerator: ChatAiGenerator = async ({ systemInstruction, userPrompt, detectedLanguage }) => {
+    const schema = {
+      type: Type.OBJECT,
+      properties: {
+        replyText: { type: Type.STRING },
+        detectedIntent: { type: Type.STRING },
+        detectedLanguage: { type: Type.STRING },
+        leadQualificationScore: { type: Type.INTEGER },
+        recommendedService: { type: Type.STRING },
+        recommendedOffer: { type: Type.STRING },
+        crmSummary: { type: Type.STRING },
+        leadStatus: { type: Type.STRING },
+        confidence: { type: Type.NUMBER },
+        needsHumanHandoff: { type: Type.BOOLEAN },
+        handoffReason: { type: Type.STRING },
+        optOutTriggered: { type: Type.BOOLEAN },
+      },
+      required: [
+        'replyText',
+        'detectedIntent',
+        'detectedLanguage',
+        'leadQualificationScore',
+        'crmSummary',
+        'leadStatus',
+        'confidence',
+        'needsHumanHandoff',
+      ],
+    };
+
+    const aiRes = await callActiveAI({
+      provider: process.env.GEMINI_API_KEY?.trim() ? 'Gemini' : 'OpenAI-Compatible',
+      model: process.env.GEMINI_API_KEY?.trim() ? 'gemini-4-hydrogen' : 'gpt-4o-mini',
+      systemInstruction,
+      userPrompt,
+      jsonSchema: process.env.GEMINI_API_KEY?.trim() ? schema : undefined,
+    });
+
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(aiRes.text) as Record<string, unknown>;
+    } catch {
+      parsed = {
+        replyText: aiRes.text,
+        detectedIntent: 'General Enquiry',
+        detectedLanguage,
+        leadQualificationScore: 55,
+        crmSummary: aiRes.text.slice(0, 220),
+        leadStatus: 'Engaged',
+        confidence: 0.72,
+        needsHumanHandoff: false,
+      };
+    }
+
+    const allowedStages = new Set<LeadStatus>([
+      'New', 'Engaged', 'Qualified', 'Interested', 'Demo Requested',
+      'Proposal Required', 'Proposal Sent', 'Negotiation', 'Won', 'Lost', 'Do Not Contact',
+    ]);
+    const rawStage = String(parsed.leadStatus || 'Engaged') as LeadStatus;
+
+    return {
+      replyText: String(parsed.replyText || ''),
+      detectedIntent: String(parsed.detectedIntent || 'General Enquiry'),
+      detectedLanguage: String(parsed.detectedLanguage || detectedLanguage),
+      leadQualificationScore: Number(parsed.leadQualificationScore) || 55,
+      recommendedService: parsed.recommendedService ? String(parsed.recommendedService) : undefined,
+      recommendedOffer: parsed.recommendedOffer ? String(parsed.recommendedOffer) : undefined,
+      crmSummary: String(parsed.crmSummary || ''),
+      leadStatus: allowedStages.has(rawStage) ? rawStage : 'Engaged',
+      confidence: typeof parsed.confidence === 'number' ? Math.max(0, Math.min(1, parsed.confidence)) : 0.75,
+      needsHumanHandoff: Boolean(parsed.needsHumanHandoff),
+      handoffReason: parsed.handoffReason ? String(parsed.handoffReason) : undefined,
+      optOutTriggered: Boolean(parsed.optOutTriggered),
+    };
+  };
+
+  interface ChatCaller {
+    kind: 'agent' | 'device';
+    uid?: string;
+    email?: string;
+    deviceId?: string;
+    deviceName?: string;
+  }
+
+  async function resolveChatCaller(req: Request, res: Response): Promise<ChatCaller | null> {
+    const authHeader = req.header('authorization');
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      try {
+        const decoded = await adminAuth.verifyIdToken(token);
+        if (!decoded.email_verified) {
+          res.status(403).json({ error: 'Verified email address required.' });
+          return null;
+        }
+        return { kind: 'agent', uid: decoded.uid, email: decoded.email || 'agent' };
+      } catch {
+        res.status(401).json({ error: 'Invalid or expired authentication token.' });
+        return null;
+      }
+    }
+
+    const deviceId = clampString(req.header('x-device-id'), 80);
+    const deviceSecret = clampString(req.header('x-device-token'), 200);
+    if (deviceId && deviceSecret) {
+      const check = authenticateQrDevice(deviceId, deviceSecret);
+      if (!check.valid || !check.device) {
+        res.status(401).json({ error: check.reason || 'Invalid or revoked device session.' });
+        return null;
+      }
+      return { kind: 'device', deviceId: check.device.id, deviceName: check.device.deviceName };
+    }
+
+    res.status(401).json({ error: 'Authentication or paired device session required.' });
+    return null;
+  }
+
+  function enforceChatRateLimits(req: Request, caller: ChatCaller, res: Response): boolean {
+    const controls = getAdminMessagingControls();
+    const ip = req.ip || req.socket.remoteAddress || 'unknown-ip';
+    const ipLimit = checkScopedRateLimit('ip', ip, Math.max(30, controls.maxMessagesPerMinutePerDevice * 2));
+    if (!ipLimit.allowed) {
+      recordQrSecurityEvent({
+        eventType: 'rate_limit_triggered',
+        actorEmail: caller.email || caller.deviceId || 'unknown',
+        deviceId: caller.deviceId,
+        summary: `IP rate limit triggered (${ip}).`,
+        severity: 'warning',
+      });
+      res.status(429).json({ error: `IP rate limit exceeded. Retry in ${ipLimit.retryAfterSeconds}s.` });
+      return false;
+    }
+
+    if (caller.kind === 'agent' && caller.uid) {
+      const userLimit = checkScopedRateLimit('user', caller.uid, 90);
+      if (!userLimit.allowed) {
+        res.status(429).json({ error: `User rate limit exceeded. Retry in ${userLimit.retryAfterSeconds}s.` });
+        return false;
+      }
+    }
+
+    if (caller.kind === 'device' && caller.deviceId) {
+      const devLimit = checkScopedRateLimit('device', caller.deviceId, controls.maxMessagesPerMinutePerDevice);
+      if (!devLimit.allowed) {
+        recordQrSecurityEvent({
+          eventType: 'rate_limit_triggered',
+          actorEmail: 'qr-device',
+          deviceId: caller.deviceId,
+          summary: `Device rate limit exceeded (${controls.maxMessagesPerMinutePerDevice}/min) for ${caller.deviceId}.`,
+          severity: 'warning',
+        });
+        res.status(429).json({ error: `Device message limit exceeded. Retry in ${devLimit.retryAfterSeconds}s.` });
+        return false;
+      }
+    }
+    return true;
+  }
+
+  app.get('/api/chat/snapshot', requireAuth, (_req: AuthedRequest, res: Response) => {
+    res.json({
+      ...getSelfHostedChatSnapshot(),
+      wsConnected: chatWsHub.getConnectedCount(),
+    });
+  });
+
+  app.get('/api/chat/conversations', async (req: Request, res: Response) => {
+    const caller = await resolveChatCaller(req, res);
+    if (!caller) return;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const conversations = listSelfHostedConversations({
+      search,
+      deviceId: caller.kind === 'device' ? caller.deviceId : undefined,
+    });
+    res.json({ ok: true, conversations });
+  });
+
+  app.post('/api/chat/conversations', requireCsrfGuard, async (req: Request, res: Response) => {
+    const caller = await resolveChatCaller(req, res);
+    if (!caller) return;
+    if (!enforceChatRateLimits(req, caller, res)) return;
+
+    const conv = createOrGetConversation({
+      conversationId: clampString(req.body?.conversationId, 120) || undefined,
+      customerName:
+        clampString(req.body?.customerName, 120) || caller.deviceName || 'Customer Client',
+      customerPhone: clampString(req.body?.customerPhone, 30) || undefined,
+      businessName: clampString(req.body?.businessName, 160) || undefined,
+      city: clampString(req.body?.city, 80) || undefined,
+      leadId: clampString(req.body?.leadId, 120) || undefined,
+      deviceId: caller.kind === 'device' ? caller.deviceId : clampString(req.body?.deviceId, 80) || undefined,
+      assignedTo: caller.kind === 'agent' ? caller.email : undefined,
+    });
+    chatWsHub.broadcastToWorkspaceAndDevice(
+      { type: 'conversation:updated', conversation: conv },
+      conv.deviceId,
+      conv.id
+    );
+    res.json({ ok: true, conversation: conv });
+  });
+
+  app.get('/api/chat/conversations/:id/messages', async (req: Request, res: Response) => {
+    const caller = await resolveChatCaller(req, res);
+    if (!caller) return;
+    const convId = clampString(req.params.id, 120);
+    const snap = getSelfHostedChatSnapshot(caller.kind === 'device' ? caller.deviceId : undefined);
+    const conv = snap.conversations.find((c) => c.id === convId);
+    if (!conv) {
+      res.status(404).json({ error: 'Conversation not found or unauthorized.' });
+      return;
+    }
+    res.json({ ok: true, conversation: conv, messages: getConversationMessages(convId) });
+  });
+
+  app.post('/api/chat/conversations/:id/messages', requireCsrfGuard, async (req: Request, res: Response) => {
+    const caller = await resolveChatCaller(req, res);
+    if (!caller) return;
+    if (!enforceChatRateLimits(req, caller, res)) return;
+
+    const convId = clampString(req.params.id, 120);
+    const snap = getSelfHostedChatSnapshot(caller.kind === 'device' ? caller.deviceId : undefined);
+    const targetConv = snap.conversations.find((c) => c.id === convId);
+    if (!targetConv) {
+      res.status(404).json({ error: 'Conversation not found or unauthorized.' });
+      return;
+    }
+
+    try {
+      const senderType = caller.kind === 'device' ? 'customer' : 'agent';
+      const senderName =
+        caller.kind === 'device'
+          ? targetConv.customerName || caller.deviceName || 'Mobile Client'
+          : caller.email || 'HackifyPro Agent';
+
+      const posted = postSelfHostedMessage({
+        conversationId: convId,
+        clientMessageId: clampString(req.body?.clientMessageId, 120) || undefined,
+        senderType,
+        senderName,
+        deviceId: caller.deviceId,
+        body: typeof req.body?.body === 'string' ? req.body.body : '',
+        attachmentIds: Array.isArray(req.body?.attachmentIds)
+          ? req.body.attachmentIds.map((x: unknown) => clampString(x, 60)).filter(Boolean)
+          : undefined,
+      });
+
+      chatWsHub.broadcastToWorkspaceAndDevice(
+        {
+          type: 'message:new',
+          conversationId: convId,
+          message: posted.message,
+          conversation: posted.conversation,
+        },
+        posted.conversation.deviceId,
+        convId
+      );
+
+      res.json({
+        ok: true,
+        deduplicated: posted.deduplicated,
+        message: posted.message,
+        conversation: posted.conversation,
+      });
+
+      // Trigger Autonomous AI Reply + Automations asynchronously on non-duplicate inbound customer messages
+      if (senderType === 'customer' && !posted.deduplicated) {
+        void (async () => {
+          try {
+            const aiOutcome = await processAutonomousSelfHostedReply({
+              conversationId: convId,
+              inboundMessage: posted.message,
+              aiGenerator: chatAiGenerator,
+            });
+            if (aiOutcome.replyMessage) {
+              chatWsHub.broadcastToWorkspaceAndDevice(
+                {
+                  type: 'message:new',
+                  conversationId: convId,
+                  message: aiOutcome.replyMessage,
+                  conversation: aiOutcome.conversation,
+                },
+                aiOutcome.conversation.deviceId,
+                convId
+              );
+            } else {
+              chatWsHub.broadcastToWorkspaceAndDevice(
+                {
+                  type: 'conversation:updated',
+                  conversation: aiOutcome.conversation,
+                },
+                aiOutcome.conversation.deviceId,
+                convId
+              );
+            }
+            for (const notif of aiOutcome.notifications) {
+              chatWsHub.broadcastToWorkspaceAndDevice({ type: 'notification:new', notification: notif });
+            }
+          } catch (aiErr: unknown) {
+            recordServerError(
+              'Self-Hosted Chat AI',
+              aiErr instanceof Error ? aiErr.message : 'Autonomous reply error.'
+            );
+          }
+        })();
+      }
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to send message.' });
+    }
+  });
+
+  app.post('/api/chat/conversations/:id/read', requireCsrfGuard, async (req: Request, res: Response) => {
+    const caller = await resolveChatCaller(req, res);
+    if (!caller) return;
+    const convId = clampString(req.params.id, 120);
+    const snap = getSelfHostedChatSnapshot(caller.kind === 'device' ? caller.deviceId : undefined);
+    if (!snap.conversations.some((c) => c.id === convId)) {
+      res.status(404).json({ error: 'Conversation not found.' });
+      return;
+    }
+    const readerType = caller.kind === 'device' ? 'customer' : 'agent';
+    const result = markConversationRead(convId, readerType);
+    chatWsHub.broadcastToWorkspaceAndDevice(
+      {
+        type: 'message:read',
+        conversationId: convId,
+        readerType,
+        messageIds: result.updatedMessageIds,
+        conversation: result.conversation,
+      },
+      result.conversation.deviceId,
+      convId
+    );
+    res.json({ ok: true, ...result });
+  });
+
+  app.post('/api/chat/conversations/:id/control', requireAuth, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const conv = updateConversationControls(clampString(req.params.id, 120), {
+        aiEnabled: typeof req.body?.aiEnabled === 'boolean' ? req.body.aiEnabled : undefined,
+        mode: req.body?.mode === 'manual' || req.body?.mode === 'automatic' ? req.body.mode : undefined,
+        humanEscalated: typeof req.body?.humanEscalated === 'boolean' ? req.body.humanEscalated : undefined,
+        escalationReason: typeof req.body?.escalationReason === 'string' ? req.body.escalationReason : undefined,
+        assignedTo: typeof req.body?.assignedTo === 'string' ? req.body.assignedTo : undefined,
+        leadStatus: typeof req.body?.leadStatus === 'string' ? (req.body.leadStatus as LeadStatus) : undefined,
+        optedOut: typeof req.body?.optedOut === 'boolean' ? req.body.optedOut : undefined,
+        blocked: typeof req.body?.blocked === 'boolean' ? req.body.blocked : undefined,
+      });
+      chatWsHub.broadcastToWorkspaceAndDevice(
+        { type: 'conversation:updated', conversation: conv },
+        conv.deviceId,
+        conv.id
+      );
+      res.json({ ok: true, conversation: conv });
+    } catch (err: unknown) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Update failed.' });
+    }
+  });
+
+  app.delete('/api/chat/messages/:msgId', requireAuth, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const result = deleteChatMessage(clampString(req.params.msgId, 120), req.user!.email);
+      chatWsHub.broadcastToWorkspaceAndDevice(
+        {
+          type: 'message:deleted',
+          conversationId: result.conversationId,
+          message: result.message,
+        },
+        undefined,
+        result.conversationId
+      );
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Message not found.' });
+    }
+  });
+
+  app.post('/api/chat/messages/:msgId/report', requireCsrfGuard, async (req: Request, res: Response) => {
+    const caller = await resolveChatCaller(req, res);
+    if (!caller) return;
+    try {
+      const report = reportChatMessage({
+        messageId: clampString(req.params.msgId, 120),
+        reportedBy: caller.email || caller.deviceId || 'user',
+        reason: clampString(req.body?.reason, 400) || 'Inappropriate message content',
+      });
+      recordQrSecurityEvent({
+        eventType: 'abuse_reported',
+        actorEmail: caller.email || 'qr-device',
+        deviceId: caller.deviceId,
+        summary: `Message ${report.messageId} reported: ${report.reason}`,
+        severity: 'warning',
+      });
+      chatWsHub.broadcastToWorkspaceAndDevice({ type: 'report:new', report });
+      res.json({ ok: true, report });
+    } catch (err: unknown) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Report failed.' });
+    }
+  });
+
+  app.post('/api/chat/upload', requireCsrfGuard, async (req: Request, res: Response) => {
+    const caller = await resolveChatCaller(req, res);
+    if (!caller) return;
+    if (!enforceChatRateLimits(req, caller, res)) return;
+
+    const conversationId = clampString(req.body?.conversationId, 120);
+    const snap = getSelfHostedChatSnapshot(caller.kind === 'device' ? caller.deviceId : undefined);
+    if (!snap.conversations.some((c) => c.id === conversationId)) {
+      res.status(404).json({ error: 'Conversation not found or unauthorized for upload.' });
+      return;
+    }
+
+    try {
+      const attachment = validateAndSaveChatAttachment({
+        conversationId,
+        fileName: clampString(req.body?.fileName, 160),
+        base64Content: typeof req.body?.base64Content === 'string' ? req.body.base64Content : '',
+        uploadedBy: caller.email || caller.deviceId || 'user',
+      });
+      res.json({ ok: true, attachment });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'File upload rejected.' });
+    }
+  });
+
+  app.get('/api/chat/attachments/:id', async (req: Request, res: Response) => {
+    const caller = await resolveChatCaller(req, res);
+    if (!caller) return;
+    const found = resolveChatAttachmentFile(clampString(req.params.id, 80));
+    if (!found) {
+      res.status(404).json({ error: 'Attachment not found.' });
+      return;
+    }
+    if (caller.kind === 'device') {
+      const snap = getSelfHostedChatSnapshot(caller.deviceId);
+      if (!snap.conversations.some((c) => c.id === found.meta.conversationId)) {
+        res.status(403).json({ error: 'Access denied to this attachment.' });
+        return;
+      }
+    }
+    const isImage = found.meta.mimeType.startsWith('image/');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', found.meta.mimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `${isImage ? 'inline' : 'attachment'}; filename="${found.meta.originalFileName}"`
+    );
+    res.sendFile(found.filePath);
+  });
+
+  app.get('/api/chat/admin-controls', requireAuth, (_req: AuthedRequest, res: Response) => {
+    res.json({ ok: true, controls: getAdminMessagingControls() });
+  });
+
+  app.post('/api/chat/admin-controls', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    const controls = updateAdminMessagingControls(req.body || {}, req.user!.email);
+    if (typeof req.body?.emergencyStop === 'boolean') {
+      setQrEmergencyDisable(req.body.emergencyStop, req.user!.email);
+      setEmergencyStop(req.body.emergencyStop);
+    }
+    chatWsHub.broadcastToWorkspaceAndDevice({ type: 'controls:updated', controls });
+    res.json({ ok: true, controls });
+  });
+
+  app.post('/api/chat/block', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const record = blockChatIdentifier({
+        identifier: clampString(req.body?.identifier, 120),
+        reason: clampString(req.body?.reason, 300) || 'Blocked by admin',
+        blockedByEmail: req.user!.email,
+        conversationId: clampString(req.body?.conversationId, 120) || undefined,
+      });
+      res.json({ ok: true, record });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Block failed.' });
+    }
+  });
+
+  app.delete('/api/chat/block/:id', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    const ok = unblockChatIdentifier(clampString(req.params.id, 80));
+    res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  app.get('/api/chat/automations', requireAuth, (_req: AuthedRequest, res: Response) => {
+    res.json({ ok: true, automations: listAutomations() });
+  });
+
+  app.post('/api/chat/automations', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    try {
+      const rule = upsertAutomationRule(req.body);
+      res.json({ ok: true, rule });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to save automation rule.' });
+    }
+  });
+
+  app.delete('/api/chat/automations/:id', requireAuth, requireAdmin, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    const ok = deleteAutomationRule(clampString(req.params.id, 80));
+    res.status(ok ? 200 : 404).json({ ok });
+  });
+
+  app.post('/api/chat/notifications/:id/read', requireAuth, requireCsrfGuard, (req: AuthedRequest, res: Response) => {
+    const notif = markChatNotificationRead(clampString(req.params.id, 80));
+    res.status(notif ? 200 : 404).json({ ok: Boolean(notif), notification: notif });
+  });
+
+  // WhatsApp Companion AI Conversation Analyzer & Draft Generator (Human Review & Manual wa.me Workflow)
+  app.post('/api/ai/whatsapp-companion', requireAuth, heavyLimiter, requireCsrfGuard, async (req: AuthedRequest, res: Response) => {
+    try {
+      const {
+        pastedConversation = '',
+        language = 'Hinglish (Roman Hindi)',
+        style = 'Friendly',
+        businessContext = '',
+        phone = '',
+        eligibility = 'CONTACT PERMISSION UNKNOWN',
+        approvedServicesContext = '',
+        knowledgeBaseContext = '',
+        provider = 'Gemini',
+        model = 'gemini-4-hydrogen',
+      } = req.body ?? {};
+
+      const cleanConversation = clampString(pastedConversation, 4000);
+      const cleanBiz = clampString(businessContext, 2500);
+      const parsedTurns = cleanConversation ? parsePastedConversation(cleanConversation) : [];
+      const latestCustomerTurn =
+        [...parsedTurns].reverse().find((t) => t.speaker === 'Customer')?.text || cleanConversation;
+      const detectedObj = latestCustomerTurn ? detectCustomerObjection(latestCustomerTurn) : null;
+
+      const systemInstruction = buildSalesBrainSystemInstruction({
+        language: clampString(language, 40) || 'Hinglish (Roman Hindi)',
+        style: clampString(style, 40) || 'Friendly',
+        stage: 'Stage 2 — Discovery & Needs Check',
+        approvedServicesContext: clampString(approvedServicesContext, 3500),
+        knowledgeBaseContext: clampString(knowledgeBaseContext, 3500),
+      });
+
+      const taskPrompt = `You are HackifyPro's WhatsApp Companion AI Copilot. The user is manually assisting a sales conversation (never auto-sending without review).
+Analyze the verified business context and pasted customer conversation below. Do NOT fabricate facts, discounts, or client testimonials.
+
+Verified Business Context:
+${cleanBiz || 'No linked CRM business record yet.'}
+
+Manually Pasted WhatsApp Conversation:
+${cleanConversation || 'No incoming message pasted yet — generate an initial polite opening message referencing verified facts.'}
+
+${detectedObj ? `Detected Signal/Objection: ${detectedObj}` : ''}
+
+Return structured JSON with:
+- replyDraft: Personalized, natural reply in ${language} ready for human review/copy/wa.me
+- detectedIntent: Short label of customer intent
+- detectedLanguage: Detected customer language
+- customerRequirements: Concise summary of customer requirements mentioned (or "Not yet specified")
+- qualificationSummary: 2-sentence CRM conversation summary & qualification readiness
+- recommendedLeadStatus: One of ["New", "Engaged", "Qualified", "Interested", "Demo Requested", "Proposal Required", "Lost", "Do Not Contact"]
+- suggestedFollowUpDays: Integer 1..30 for next follow-up (or 0 if opted out)
+- followUpReason: Short next step reminder
+- optOutTriggered: Boolean true if customer asked not to be contacted`;
+
+      const jsonSchema = {
+        type: Type.OBJECT,
+        properties: {
+          replyDraft: { type: Type.STRING },
+          detectedIntent: { type: Type.STRING },
+          detectedLanguage: { type: Type.STRING },
+          customerRequirements: { type: Type.STRING },
+          qualificationSummary: { type: Type.STRING },
+          recommendedLeadStatus: { type: Type.STRING },
+          suggestedFollowUpDays: { type: Type.INTEGER },
+          followUpReason: { type: Type.STRING },
+          optOutTriggered: { type: Type.BOOLEAN },
+        },
+        required: [
+          'replyDraft',
+          'detectedIntent',
+          'detectedLanguage',
+          'customerRequirements',
+          'qualificationSummary',
+          'recommendedLeadStatus',
+          'suggestedFollowUpDays',
+          'followUpReason',
+          'optOutTriggered',
+        ],
+      };
+
+      const aiRes = await callActiveAI({
+        provider,
+        model,
+        systemInstruction,
+        userPrompt: taskPrompt,
+        jsonSchema: provider === 'Gemini' ? jsonSchema : undefined,
+      });
+
+      let analysis = {
+        replyDraft: aiRes.text,
+        detectedIntent: detectedObj || 'General business enquiry',
+        detectedLanguage: String(language),
+        customerRequirements: 'To be confirmed in discovery reply',
+        qualificationSummary: 'Initial manual WhatsApp companion review prepared.',
+        recommendedLeadStatus: 'Engaged',
+        suggestedFollowUpDays: 2,
+        followUpReason: 'Follow up after manual WhatsApp reply',
+        optOutTriggered: detectedObj === 'Opt-out / Do not contact',
+      };
+
+      try {
+        const obj = JSON.parse(aiRes.text) as Record<string, unknown>;
+        analysis = {
+          replyDraft: String(obj.replyDraft || aiRes.text),
+          detectedIntent: String(obj.detectedIntent || analysis.detectedIntent),
+          detectedLanguage: String(obj.detectedLanguage || language),
+          customerRequirements: String(obj.customerRequirements || 'Not yet specified'),
+          qualificationSummary: String(obj.qualificationSummary || analysis.qualificationSummary),
+          recommendedLeadStatus: String(obj.recommendedLeadStatus || 'Engaged'),
+          suggestedFollowUpDays: Math.max(0, Math.min(30, Number(obj.suggestedFollowUpDays) || 2)),
+          followUpReason: String(obj.followUpReason || analysis.followUpReason),
+          optOutTriggered: Boolean(obj.optOutTriggered) || detectedObj === 'Opt-out / Do not contact',
+        };
+      } catch {
+        // Use fallback parsed text
+      }
+
+      const waLink = buildOfficialWaMeLink({
+        phone: clampString(phone, 30),
+        message: analysis.replyDraft,
+        eligibility: clampString(eligibility, 40) as ContactEligibility,
+        optedOut: analysis.optOutTriggered,
+      });
+
+      res.json({
+        ...analysis,
+        parsedTurns,
+        waMeLink: waLink.ok ? waLink.url : null,
+        waMeBlockedReason: waLink.ok ? null : waLink.error,
+        providerUsed: aiRes.providerUsed,
+        modelUsed: aiRes.modelUsed,
+      });
+    } catch (err: unknown) {
+      const e = err as Error & { code?: string; missingCredential?: string };
+      recordServerError('WhatsApp Companion AI', e.message);
+      res.status(e.code === 'NOT_CONFIGURED' ? 503 : 502).json({
+        error: e.message,
+        configured: e.code !== 'NOT_CONFIGURED',
+        missingCredential: e.missingCredential,
+      });
+    }
+  });
+
+
 
   // Safe JSON error handler for /api/* routes (prevents leaking stack traces or Express HTML)
   app.use('/api', (err: unknown, req: Request, res: Response, _next: NextFunction) => {
@@ -2140,7 +3593,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`HackifyPro AI Sales Engine listening on http://localhost:${PORT}`);
   });
 }

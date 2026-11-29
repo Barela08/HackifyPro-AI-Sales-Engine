@@ -47,6 +47,10 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
 
 const MODULE_ACCESS: Record<ModuleId, UserRole[]> = {
   dashboard: ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent', 'Analyst'],
+  'messaging-overview': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent', 'Analyst'],
+  'self-hosted-inbox': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
+  'ai-conversations': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent', 'Analyst'],
+  'automation-builder': ['Master Admin', 'Admin'],
   'business-finder': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
   'search-results': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
   'business-research': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent', 'Analyst'],
@@ -55,8 +59,12 @@ const MODULE_ACCESS: Record<ModuleId, UserRole[]> = {
   'competitor-research': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent', 'Analyst'],
   'ai-sales-brain': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
   'whatsapp-copilot': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
+  'whatsapp-companion': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
   'whatsapp-outbound': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
+  'kapso-inbox': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
+  'kapso-settings': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
   'message-queue': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
+  'messaging-connections': ['Master Admin', 'Admin'],
   'customer-crm': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent', 'Analyst'],
   'conversation-manager': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
   'followup-manager': ['Master Admin', 'Admin', 'Sales Manager', 'Sales Agent'],
